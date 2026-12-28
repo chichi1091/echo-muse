@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 
 internal class CallInput(
     private val buffer: PreRollFrameBuffer,
+    private val muteInput: () -> Boolean = { false },
     private val active: () -> Boolean,
 ) : VoicePcmSource {
     override val realtime = true
@@ -15,7 +16,9 @@ internal class CallInput(
 
     override suspend fun nextFrame(): ByteArray? {
         while (active()) {
-            buffer.pollTriggeredFrame()?.let { return it }
+            buffer.pollTriggeredFrame()?.let { frame ->
+                return if (muteInput()) ByteArray(frame.size) else frame
+            }
             delay(10L)
         }
         return null

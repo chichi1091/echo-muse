@@ -204,4 +204,26 @@ class DeviceControlsTest {
             EchoMuseRuntime.soundPlayerFactory = ::AndroidSoundPlayer
         }
     }
+
+    @Test fun callInputDrainsAndSilencesMicDuringSoundPlaybackAndEchoTail() {
+        val buffer = jp.nuits.muse.wakeword.PreRollFrameBuffer()
+        buffer.startCapture(includePreRoll = false)
+        var muted = true
+        val input = CallInput(buffer, muteInput = { muted }, active = { true })
+
+        buffer.pushFrame(byteArrayOf(12, 34, 56, 78), nowElapsedMs = 100L)
+        val silenced = runBlocking { requireNotNull(input.nextFrame()) }
+        assertEquals(4, silenced.size)
+        assertTrue(silenced.all { it == 0.toByte() })
+
+        assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(busy = true, nowElapsedMs = 1_000L))
+        assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(busy = false, nowElapsedMs = 1_219L))
+        assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(busy = false, nowElapsedMs = 1_220L))
+
+        muted = false
+        buffer.pushFrame(byteArrayOf(12, 34, 56, 78), nowElapsedMs = 200L)
+        val live = runBlocking { requireNotNull(input.nextFrame()) }
+        assertTrue(live.contentEquals(byteArrayOf(12, 34, 56, 78)))
+        EchoMuseRuntime.closeSoundPlayer()
+    }
 }

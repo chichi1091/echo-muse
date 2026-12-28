@@ -55,6 +55,7 @@ internal class AudioCaptureLoop(
     fun ensureAudioLoop() {
         if (audioLoopJob?.isActive == true) return
         audioLoopJob = scope.launch {
+            var detectedCaptureRate: Int? = null
             while (isActive) {
                 if (!_state.value.hasMicPermission) {
                     _state.update { it.copy(wakeListeningActive = false) }
@@ -65,7 +66,14 @@ internal class AudioCaptureLoop(
                 var detector: WakeWordDetector? = null
                 try {
                     detector = WakeWordDetector()
-                    record = AndroidMic24kCapture()
+                    val captureRate = detectedCaptureRate ?: run {
+                        val nativeRate = AndroidMic24kCapture.nativeInputRate()
+                        val chosen = AndroidMic24kCapture.captureRateFor(nativeRate)
+                        Log.i("EchoMuse", "Microphone capture rate: ${chosen}Hz (native=${nativeRate ?: "unknown"})")
+                        if (nativeRate != null) detectedCaptureRate = chosen
+                        chosen
+                    }
+                    record = AndroidMic24kCapture(deviceRate = captureRate)
 
                     val frameShorts = ShortArray(RealtimeVoiceCall.FRAME_SAMPLES)
                     var silentSamples = 0

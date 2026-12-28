@@ -58,6 +58,7 @@ import jp.nuits.muse.protocol.CallSilenceTimer
 import jp.nuits.muse.protocol.Command
 import jp.nuits.muse.protocol.CommandFailure
 import jp.nuits.muse.protocol.CommandSlots
+import jp.nuits.muse.protocol.DEFAULT_OVERALL_GRACE_SEC
 import jp.nuits.muse.protocol.DeviceDescription
 import jp.nuits.muse.protocol.GadgetIdentity
 import jp.nuits.muse.protocol.GadgetStateStore
@@ -86,6 +87,9 @@ import java.util.concurrent.atomic.AtomicReference
 @SuppressLint("StaticFieldLeak")
 object EchoMuseRuntime {
     private const val TAG = "EchoMuse"
+    private const val CALL_OVERALL_TIMEOUT_SEC = 300.0
+    private const val CALL_OVERALL_GRACE_SEC = DEFAULT_OVERALL_GRACE_SEC
+    private val CALL_WAKELOCK_MS = ((CALL_OVERALL_TIMEOUT_SEC + CALL_OVERALL_GRACE_SEC + 10.0) * 1000).toLong()
     private val runtimeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e(TAG, "Unhandled background coroutine exception", throwable)
     }
@@ -136,7 +140,6 @@ object EchoMuseRuntime {
         override val interruptions get() = soundInterruptions.get()
         override val state: SoundPlayer.State
             get() {
-                if (isCallActive) return SoundPlayer.State.BUSY
                 if (isMediaMuted()) return SoundPlayer.State.MUTED
                 return synchronized(soundPlayerLock) {
                     soundPlayer?.state?.takeIf { it != SoundPlayer.State.CLOSED } ?: SoundPlayer.State.IDLE
@@ -145,10 +148,20 @@ object EchoMuseRuntime {
 
         override suspend fun play(mp3: ByteArray, limitMs: Int, beforeStart: () -> Unit): Int =
             obtainSoundPlayer().play(mp3, limitMs) {
-                if (isCallActive) throw CommandFailure("interrupted", "Call started")
                 if (isMediaMuted()) throw CommandFailure("muted", "Sound is muted")
                 beforeStart()
             }
+    }
+
+    internal fun shouldMuteCallMicForSound(
+        busy: Boolean = synchronized(soundPlayerLock) { soundPlayer?.state == SoundPlayer.State.BUSY },
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    ): Boolean {
+        if (busy) {
+            soundEchoTailUntilMs = nowElapsedMs + SOUND_ECHO_TAIL_MS
+            return true
+        }
+        return nowElapsedMs < soundEchoTailUntilMs
     }
 
     private fun isMediaMuted(): Boolean {
@@ -159,6 +172,7 @@ object EchoMuseRuntime {
     internal fun closeSoundPlayer() {
         val current = synchronized(soundPlayerLock) {
             soundInterruptions.incrementAndGet()
+            soundEchoTailUntilMs = 0L
             soundPlayer.also { soundPlayer = null }
         }
         try {
@@ -201,8 +215,12 @@ object EchoMuseRuntime {
     private const val POST_HANGUP_GUARD_MS = 1_000L
     private const val WAKE_CHIME_MUTE_MS = 340L
     private const val READY_CHIME_MUTE_MS = 190L
+    private const val SOUND_ECHO_TAIL_MS = 220L
     private const val AVATAR_SYNC_INTERVAL_MS = 10_000L
     private const val CALL_AVATAR_SYNC_INTERVAL_MS = 2_000L
+
+    @Volatile
+    private var soundEchoTailUntilMs: Long = 0L
 
     @Volatile
     private var currentCall: RealtimeCall? = null
@@ -780,7 +798,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         val launchedJob = scope.launch {
             val pm = appContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager
             val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "echomuse:voicecall")?.apply {
-                acquire(310_000L)
+                acquire(CALL_WAKELOCK_MS)
             }
             @Suppress("DEPRECATION")
             val screenWl = pm?.newWakeLock(
@@ -789,7 +807,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     PowerManager.ON_AFTER_RELEASE,
                 "echomuse:callscreen",
             )?.apply {
-                acquire(310_000L)
+                acquire(CALL_WAKELOCK_MS)
             }
             var track: AndroidPcm24kTrack? = null
             var voiceLinkStop: CompletableDeferred<Unit>? = null
@@ -930,7 +948,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     track = createdTrack
                 }
 
-                val pcmSource = CallInput(preRollBuffer) { isCallGenActive(callGen) }
+                val pcmSource = CallInput(
+                    buffer = preRollBuffer,
+                    muteInput = ::shouldMuteCallMicForSound,
+                ) { isCallGenActive(callGen) }
 
                 val silenceTimer = CallSilenceTimer { seconds ->
                     if (isCallGenActive(callGen)) {
@@ -967,7 +988,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                             threadId = destination,
                             halfDuplex = true,
                             silenceTimer = silenceTimer,
-                            overallTimeoutSec = 300.0,
+                            overallTimeoutSec = CALL_OVERALL_TIMEOUT_SEC,
+                            overallGraceSec = CALL_OVERALL_GRACE_SEC,
                             onRemoteCleanupFailed = cleanupFailure(session),
                             onEvent = events::onVideo,
                         )
@@ -979,7 +1001,8 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                             screen = true,
                             halfDuplex = true,
                             silenceTimer = silenceTimer,
-                            overallTimeoutSec = 300.0,
+                            overallTimeoutSec = CALL_OVERALL_TIMEOUT_SEC,
+                            overallGraceSec = CALL_OVERALL_GRACE_SEC,
                             onRemoteCleanupFailed = cleanupFailure(session),
                             onEvent = events::onVoice,
                         )
@@ -1115,6 +1138,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun bargeInCall() {
+        closeSoundPlayer()
         val call = currentCall ?: return
         scope.launch {
             try {
@@ -1147,7 +1171,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
 
         resetCallState(guardUntil)
-        if (wasActive) EarconPlayer.playEndChime()
+        if (wasActive) {
+            closeSoundPlayer()
+            EarconPlayer.playEndChime()
+        }
 
         // Leave the transport and playback owner alive until end-call completes.
         callToStop?.requestHangup(reason) ?: jobToCancel?.cancel()
