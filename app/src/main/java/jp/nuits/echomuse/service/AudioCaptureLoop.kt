@@ -40,6 +40,17 @@ internal class WakeCallGuard {
     }
 }
 
+internal fun shouldResetWakeDetector(
+    wasFeeding: Boolean,
+    willFeed: Boolean,
+    detectorGeneration: Long,
+    currentGeneration: Long,
+    previousRequest: WakeTest?,
+    currentRequest: WakeTest?,
+): Boolean = detectorGeneration != currentGeneration ||
+    previousRequest !== currentRequest ||
+    (willFeed && !wasFeeding)
+
 internal class AudioCaptureLoop(
     private val scope: CoroutineScope,
     private val _state: MutableStateFlow<EchoMuseUiState>,
@@ -47,10 +58,15 @@ internal class AudioCaptureLoop(
     private val wakeCalls: WakeCallGuard,
     private val isCallActive: () -> Boolean,
     private val canListen: () -> Boolean,
+    private val muteCallInput: (Long) -> Boolean = { false },
     private val onWake: (Long) -> Unit,
     private val onOverflow: () -> Unit,
 ) {
     private var audioLoopJob: Job? = null
+    @Volatile
+    private var activeRecord: AndroidMic24kCapture? = null
+    val inputLatencyMs: Long
+        get() = activeRecord?.inputLatencyMs ?: 0L
 
     fun ensureAudioLoop() {
         if (audioLoopJob?.isActive == true) return
@@ -74,12 +90,14 @@ internal class AudioCaptureLoop(
                         chosen
                     }
                     record = AndroidMic24kCapture(deviceRate = captureRate)
+                    activeRecord = record
 
                     val frameShorts = ShortArray(RealtimeVoiceCall.FRAME_SAMPLES)
                     var silentSamples = 0
                     val muteSamples = RealtimeVoiceCall.SAMPLE_RATE * 600 / 1000
                     var detectorGeneration = -1L
                     var measurement: WakeMeasurement? = null
+                    var wasFeedingDetector = false
 
                     while (isActive && _state.value.hasMicPermission) {
                         val generation = wakeCalls.generation
@@ -92,8 +110,9 @@ internal class AudioCaptureLoop(
 
                         val callActive = isCallActive()
                         if (callActive) {
+                            val callFrame = if (muteCallInput(nowElapsed)) ByteArray(pcmBytes.size) else pcmBytes
                             try {
-                                preRollBuffer.pushFrame(pcmBytes, nowElapsed)
+                                preRollBuffer.pushFrame(callFrame, nowElapsed)
                             } catch (_: WakeWordBacklogException) {
                                 onOverflow()
                                 continue
@@ -103,12 +122,6 @@ internal class AudioCaptureLoop(
                         val curState = _state.value
                         if (generation != wakeCalls.generation) continue
                         val request = curState.wakeTest?.takeIf { it.running }
-                        if (detectorGeneration != generation || measurement?.request !== request) {
-                            detector.resetWithThreshold((request?.threshold ?: curState.wakeThreshold) / 100f)
-                            detectorGeneration = generation
-                            measurement = request?.let { WakeMeasurement(it) }
-                        }
-
                         val inCooldown = nowElapsed < curState.postHangupGuardUntilElapsedMs
                         val shouldDetect = !curState.wakeTuning && !callActive && canListen() &&
                             !inCooldown &&
@@ -117,6 +130,21 @@ internal class AudioCaptureLoop(
                             curState.isPaired &&
                             curState.effectiveStage == ScreenStage.STANDBY &&
                             !hwMuted
+                        val willFeed = shouldDetect || request != null
+                        if (shouldResetWakeDetector(
+                                wasFeeding = wasFeedingDetector,
+                                willFeed = willFeed,
+                                detectorGeneration = detectorGeneration,
+                                currentGeneration = generation,
+                                previousRequest = measurement?.request,
+                                currentRequest = request,
+                            )
+                        ) {
+                            detector.resetWithThreshold((request?.threshold ?: curState.wakeThreshold) / 100f)
+                            detectorGeneration = generation
+                            measurement = request?.let { WakeMeasurement(it) }
+                        }
+                        wasFeedingDetector = willFeed
 
                         var woke = false
                         if (shouldDetect || measurement != null) {
@@ -169,6 +197,9 @@ internal class AudioCaptureLoop(
                     }
                     delay(1500L)
                 } finally {
+                    if (activeRecord === record) {
+                        activeRecord = null
+                    }
                     try {
                         record?.close()
                     } catch (_: Exception) {

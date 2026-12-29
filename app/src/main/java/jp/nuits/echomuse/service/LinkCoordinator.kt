@@ -17,6 +17,36 @@ import jp.nuits.muse.protocol.LinkSession
 
 private const val TARGET_MAX_AGE_MS = 25 * 60_000L
 
+internal class ControlReconnectBackoff {
+    private var nextMs = 2_000L
+    private var floorMs = 0L
+
+    fun reset() {
+        nextMs = 2_000L
+        floorMs = 0L
+    }
+
+    fun take(): Long = maxOf(floorMs, nextMs).also {
+        nextMs = (nextMs * 2L).coerceAtMost(60_000L)
+    }
+
+    fun onSessionEnded(outcome: LinkOutcome, livedMs: Long): Long {
+        if (livedMs >= 30_000L) {
+            reset()
+        }
+        return when (outcome) {
+            LinkOutcome.STOPPED -> 500L
+            LinkOutcome.UNREACHABLE -> 5_000L
+            LinkOutcome.AUTH_REJECTED, LinkOutcome.FORBIDDEN -> {
+                floorMs = 15_000L
+                take()
+            }
+            LinkOutcome.CLOSED -> if (livedMs >= 30_000L) 1_500L else take()
+            LinkOutcome.UNPAIRED -> 0L
+        }
+    }
+}
+
 internal class LinkCoordinator(
     private val scope: CoroutineScope,
     private val store: () -> GadgetStateStore?,

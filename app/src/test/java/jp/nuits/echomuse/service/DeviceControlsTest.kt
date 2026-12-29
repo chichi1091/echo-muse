@@ -226,4 +226,35 @@ class DeviceControlsTest {
         assertTrue(live.contentEquals(byteArrayOf(12, 34, 56, 78)))
         EchoMuseRuntime.closeSoundPlayer()
     }
+
+    @Test fun callInputForwardsDeviceAndBacklogInputLatencyWithinSdkCap() {
+        val buffer = jp.nuits.muse.wakeword.PreRollFrameBuffer()
+        buffer.startCapture(includePreRoll = false)
+        var hwLatency = 120L
+        val input = CallInput(
+            buffer = buffer,
+            deviceLatencyMs = { hwLatency },
+            active = { true },
+        )
+        assertEquals(120L, input.inputLatencyMs)
+        // Two 40ms frames (3840 bytes) in backlog add 80ms while queued.
+        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 10L)
+        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 50L)
+        assertEquals(200L, input.inputLatencyMs)
+        runBlocking { input.nextFrame() }
+        assertEquals(160L, input.inputLatencyMs)
+        hwLatency = 9_999L
+        assertEquals(2_000L, input.inputLatencyMs)
+    }
+
+    @Test fun wakeDetectorResetsWhenResumingAfterDetectionPause() {
+        // Initial start -> reset
+        assertTrue(shouldResetWakeDetector(wasFeeding = false, willFeed = true, detectorGeneration = -1L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
+        // Continuous detection without generation change -> do not reset
+        assertFalse(shouldResetWakeDetector(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
+        // Entering pause (e.g. hardware mic mute) -> no reset needed while idle
+        assertFalse(shouldResetWakeDetector(wasFeeding = true, willFeed = false, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
+        // Resuming from pause with the same generation -> must reset stale window
+        assertTrue(shouldResetWakeDetector(wasFeeding = false, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
+    }
 }
