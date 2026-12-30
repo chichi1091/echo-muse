@@ -288,20 +288,31 @@ class DeviceControlsTest {
             WakeResetAction.COLD,
             wakeDetectorResetAction(wasFeeding = false, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null),
         )
-        // Starting or retrying a sensitivity test while already feeding room audio -> warm window reset preserves microfrontend noise floor
+        // Starting or retrying a sensitivity test, or exiting sensitivity tuning back to normal standby,
+        // must perform a COLD reset so residual streaming model state cannot re-trigger detection.
         val req1 = WakeTest(22)
         val req2 = WakeTest(35)
         assertEquals(
-            WakeResetAction.WARM_WINDOW,
-            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = req1),
+            WakeResetAction.COLD,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = req1, wasTuning = true, isTuning = true),
         )
         assertEquals(
-            WakeResetAction.WARM_WINDOW,
-            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = req1, currentRequest = req2),
+            WakeResetAction.COLD,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = req1, currentRequest = req2, wasTuning = true, isTuning = true),
+        )
+        // Exiting tuning mid-test or right after a hit -> COLD reset clears model state before standby monitoring resumes.
+        assertEquals(
+            WakeResetAction.COLD,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 1L, previousRequest = req1, currentRequest = null, wasTuning = true, isTuning = false),
         )
         assertEquals(
+            WakeResetAction.COLD,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 1L, previousRequest = null, currentRequest = null, wasTuning = true, isTuning = false),
+        )
+        // Entering tuning without starting a test -> warm window reset keeps ambient estimate while detection is disabled.
+        assertEquals(
             WakeResetAction.WARM_WINDOW,
-            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 1L, previousRequest = null, currentRequest = null),
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 1L, previousRequest = null, currentRequest = null, wasTuning = false, isTuning = true),
         )
     }
 

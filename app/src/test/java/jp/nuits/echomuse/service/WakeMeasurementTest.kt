@@ -102,7 +102,7 @@ class WakeMeasurementTest {
         for (frame in 0 until 80) {
             val result = stepWakeTestFrame(
                 test = test,
-                resetWindow = { resets += it },
+                resetDetector = { resets += it },
                 onSettled = { settledAt = frame },
                 feedAndMeasure = {
                     fedFrames += frame
@@ -213,5 +213,141 @@ class WakeMeasurementTest {
             EchoMuseRuntime.soundPlayerFactory = originalFactory
             EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
         }
+    }
+
+    @Test fun captureLatencyAwareSettleExcludesDelayedPreClickTapFramesAcrossBacklogs() {
+        // Click confirmed at t = 1_000 ms; finger touched screen at t = 945 ms (-55 ms).
+        // Across backlogs 0..320 ms, no frame whose capture interval starts before 1_200 ms (+200 ms) enters measurement.
+        val clickMs = 1_000L
+        val pressMs = clickMs - 55L
+        val settleDeadlineMs = clickMs + WakeMeasurement.TAP_SETTLE_MS
+        for (backlogMs in listOf(0L, 20L, 80L, 160L, 200L, 240L, 280L, 320L)) {
+            val req = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = clickMs)
+            val test = WakeMeasurement(req, WakeMeasurement.TAP_SETTLE_FRAMES)
+            val measuredCaptureStarts = mutableListOf<Long>()
+            val resets = mutableListOf<Float>()
+            var settledCount = 0
+            var completed: WakeTest? = null
+
+            // Simulate buffered frames draining rapidly after the click, then live 40 ms frames.
+            val bufferedFrames = ((backlogMs + 39L) / 40L).toInt()
+            for (i in 0 until bufferedFrames + 95) {
+                val isBuffered = i < bufferedFrames
+                val readElapsedMs: Long
+                val latencyMs: Long
+                if (isBuffered) {
+                    val remainingLag = (backlogMs - i * 40L).coerceAtLeast(0L)
+                    readElapsedMs = clickMs + 1L + i
+                    latencyMs = remainingLag
+                } else {
+                    val liveIdx = i - bufferedFrames + 1
+                    readElapsedMs = clickMs + liveIdx * 40L
+                    latencyMs = 0L
+                }
+                val frameEndMs = readElapsedMs - latencyMs
+                val frameStartMs = frameEndMs - 40L
+                val result = stepWakeTestFrame(
+                    test = test,
+                    resetDetector = { resets += it },
+                    onSettled = { settledCount++ },
+                    feedAndMeasure = {
+                        measuredCaptureStarts += frameStartMs
+                        false to 0.05f
+                    },
+                    takePeakScore = { 0.05f },
+                    readElapsedMs = readElapsedMs,
+                    captureLatencyMs = latencyMs,
+                    frameDurationMs = 40L,
+                )
+                if (result != null) {
+                    completed = result
+                    break
+                }
+            }
+            assertNotNull("backlog=$backlogMs must complete 3s measurement", completed)
+            assertEquals("backlog=$backlogMs must collect 75 frames", 75, measuredCaptureStarts.size)
+            assertEquals("backlog=$backlogMs must reset once at settle", listOf(0.22f), resets)
+            assertEquals("backlog=$backlogMs must fire onSettled once", 1, settledCount)
+            assertTrue(
+                "backlog=$backlogMs first measured start=${measuredCaptureStarts.first()} must be >= $settleDeadlineMs (press=$pressMs)",
+                measuredCaptureStarts.first() >= settleDeadlineMs,
+            )
+            assertTrue(
+                "backlog=$backlogMs must never include press time $pressMs",
+                measuredCaptureStarts.all { it > pressMs },
+            )
+        }
+
+        // When AudioTimestamp is unavailable (latency=0) during a fast kernel-buffer burst (fromBacklog=true),
+        // settling holds until a real-time blocking read arrives past the settle deadline.
+        val burstReq = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = clickMs)
+        val burstTest = WakeMeasurement(burstReq, WakeMeasurement.TAP_SETTLE_FRAMES)
+        assertEquals(SettleStep.SETTLING, burstTest.stepSettleAt(clickMs + 250L, 0L, 40L, fromBacklog = true))
+        assertEquals(SettleStep.READY_NOW, burstTest.stepSettleAt(clickMs + 290L, 0L, 40L, fromBacklog = false))
+    }
+
+    @Test fun wakeTestButtonTouchCancelsOutsideReleaseWithinTouchSlopWithoutBreakingNormalClicks() {
+        var held = false
+        var pressed = true
+        var scheduledRelease = 0
+
+        // 1. Touch down inside enabled button holds detector input.
+        assertEquals(
+            WakeTestTouchOutcome.PASS_THROUGH,
+            handleWakeTestButtonTouch(
+                actionMasked = 0, isEnabled = true, isPressed = false, x = 20f, y = 20f, width = 100, height = 50,
+                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
+            ),
+        )
+        assertTrue(held)
+
+        // 2. Release 1 px outside left edge while View.isPressed is still true (inside Android touchSlop):
+        // must release hold, clear pressed, and CONSUME the event so Android does not fire performClick().
+        pressed = true
+        assertEquals(
+            WakeTestTouchOutcome.CONSUME_CANCEL,
+            handleWakeTestButtonTouch(
+                actionMasked = 1, isEnabled = true, isPressed = true, x = -1f, y = 20f, width = 100, height = 50,
+                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
+            ),
+        )
+        assertFalse(held)
+        assertFalse(pressed)
+        assertEquals(0, scheduledRelease)
+
+        // 3. Release far outside bounds -> also consumes and releases hold.
+        held = true; pressed = false
+        assertEquals(
+            WakeTestTouchOutcome.CONSUME_CANCEL,
+            handleWakeTestButtonTouch(
+                actionMasked = 1, isEnabled = true, isPressed = false, x = -120f, y = 200f, width = 100, height = 50,
+                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
+            ),
+        )
+        assertFalse(held)
+
+        // 4. ACTION_CANCEL -> releases hold and passes through to View.
+        held = true
+        assertEquals(
+            WakeTestTouchOutcome.PASS_THROUGH,
+            handleWakeTestButtonTouch(
+                actionMasked = 3, isEnabled = true, isPressed = true, x = 10f, y = 10f, width = 100, height = 50,
+                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
+            ),
+        )
+        assertFalse(held)
+
+        // 5. Normal release inside bounds -> passes through so OnClickListener runs, scheduling hold release.
+        held = true; pressed = true
+        assertEquals(
+            WakeTestTouchOutcome.PASS_THROUGH,
+            handleWakeTestButtonTouch(
+                actionMasked = 1, isEnabled = true, isPressed = true, x = 50f, y = 25f, width = 100, height = 50,
+                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
+            ),
+        )
+        assertTrue(held)
+        assertTrue(pressed)
+        assertEquals(1, scheduledRelease)
     }
 }

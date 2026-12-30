@@ -30,18 +30,18 @@ internal class ControlReconnectBackoff {
         nextMs = (nextMs * 2L).coerceAtMost(60_000L)
     }
 
-    fun onSessionEnded(outcome: LinkOutcome, livedMs: Long): Long {
-        if (livedMs >= 30_000L) {
+    fun onSessionEnded(outcome: LinkOutcome, registeredLivedMs: Long): Long {
+        if (registeredLivedMs >= 30_000L) {
             reset()
         }
         return when (outcome) {
             LinkOutcome.STOPPED -> 500L
-            LinkOutcome.UNREACHABLE -> 5_000L
+            LinkOutcome.UNREACHABLE -> take()
             LinkOutcome.AUTH_REJECTED, LinkOutcome.FORBIDDEN -> {
                 floorMs = 15_000L
                 take()
             }
-            LinkOutcome.CLOSED -> if (livedMs >= 30_000L) 1_500L else take()
+            LinkOutcome.CLOSED -> if (registeredLivedMs >= 30_000L) 1_000L else take()
             LinkOutcome.UNPAIRED -> 0L
         }
     }

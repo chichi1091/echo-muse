@@ -999,22 +999,22 @@ class MainActivity : Activity() {
         @SuppressLint("ClickableViewAccessibility")
         private val test = button("") { EchoMuseRuntime.startWakeTest(draft) }.apply {
             setOnTouchListener { v, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> if (v.isEnabled) EchoMuseRuntime.setWakeTestInputHold(true)
-                    MotionEvent.ACTION_CANCEL -> EchoMuseRuntime.setWakeTestInputHold(false)
-                    MotionEvent.ACTION_UP -> {
-                        val inside = v.isPressed &&
-                            event.x in 0f..v.width.toFloat() &&
-                            event.y in 0f..v.height.toFloat()
-                        if (!inside) {
-                            EchoMuseRuntime.setWakeTestInputHold(false)
-                        } else {
-                            // Keep detector input paused until View's posted PerformClick transitions into WakeTest.
-                            v.post { v.post { EchoMuseRuntime.setWakeTestInputHold(false) } }
-                        }
-                    }
-                }
-                false
+                val outcome = jp.nuits.echomuse.service.handleWakeTestButtonTouch(
+                    actionMasked = event.actionMasked,
+                    isEnabled = v.isEnabled,
+                    isPressed = v.isPressed,
+                    x = event.x,
+                    y = event.y,
+                    width = v.width,
+                    height = v.height,
+                    setInputHold = EchoMuseRuntime::setWakeTestInputHold,
+                    clearPressed = { v.isPressed = false },
+                    scheduleReleaseHold = {
+                        // Keep detector input paused until View's posted PerformClick transitions into WakeTest.
+                        v.post { v.post { EchoMuseRuntime.setWakeTestInputHold(false) } }
+                    },
+                )
+                outcome == jp.nuits.echomuse.service.WakeTestTouchOutcome.CONSUME_CANCEL
             }
         }
         private val choices = presets.mapValues { (cutoff, title) ->
@@ -1327,6 +1327,7 @@ class MainActivity : Activity() {
         val sig = when {
             st.callPhase == CallPhase.CONNECTING || st.callPhase == CallPhase.WAKING_VM ->
                 PerimeterFrameView.SignalMode.CONNECTING
+            st.isSoundEffectPlayingInCall -> PerimeterFrameView.SignalMode.SPEAKING
             st.callPhase == CallPhase.LISTENING -> PerimeterFrameView.SignalMode.LISTENING
             st.callPhase == CallPhase.THINKING -> PerimeterFrameView.SignalMode.THINKING
             st.callPhase == CallPhase.SPEAKING -> PerimeterFrameView.SignalMode.SPEAKING
@@ -1439,12 +1440,17 @@ class MainActivity : Activity() {
             st.liveVideoActive -> getString(R.string.call_mode_video_live)
             else -> getString(R.string.call_mode_video)
         }
-        val countdown = st.callPhase == CallPhase.LISTENING && st.hangupSeconds > 0
+        val soundPlaying = st.isSoundEffectPlayingInCall
+        val countdown = st.callPhase == CallPhase.LISTENING && !soundPlaying && st.hangupSeconds > 0
         callHeaderText.setTextColor(if (countdown) 0xFFFFD38A.toInt() else mint)
         callHeaderText.text = when (st.callPhase) {
             CallPhase.CONNECTING -> getString(R.string.call_phase_connecting)
             CallPhase.WAKING_VM -> getString(R.string.call_phase_waking)
-            CallPhase.LISTENING -> if (countdown) getString(R.string.call_phase_countdown, st.hangupSeconds) else getString(R.string.call_phase_listening)
+            CallPhase.LISTENING -> when {
+                soundPlaying -> getString(R.string.call_phase_sound_playing)
+                countdown -> getString(R.string.call_phase_countdown, st.hangupSeconds)
+                else -> getString(R.string.call_phase_listening)
+            }
             CallPhase.THINKING -> getString(R.string.call_phase_thinking)
             CallPhase.SPEAKING -> getString(R.string.call_phase_speaking, st.museName)
             CallPhase.IDLE -> ""
@@ -1473,7 +1479,7 @@ class MainActivity : Activity() {
         stageVisualizer.visibility = if (visualize) View.VISIBLE else View.GONE
         if (visualize) stageVisualizer.updateState(st.callPhase, st.micRms)
         val transcript = st.transcriptText.ifBlank {
-            if (st.callPhase == CallPhase.LISTENING) getString(R.string.call_prompt_speak) else ""
+            if (st.shouldShowListeningPrompt) getString(R.string.call_prompt_speak) else ""
         }
         if (transcript != lastRenderedTranscript) {
             lastRenderedTranscript = transcript

@@ -159,6 +159,9 @@ object EchoMuseRuntime {
             obtainSoundPlayer().play(mp3, limitMs) {
                 if (isMediaMuted()) throw CommandFailure("muted", "Sound is muted")
                 beforeStart()
+                if (isCallActive) {
+                    _state.update { if (isCallActive && !it.soundEffectActive) it.copy(soundEffectActive = true) else it }
+                }
             }
     }
 
@@ -189,6 +192,7 @@ object EchoMuseRuntime {
             val active = soundPlayer.also { soundPlayer = null }
             if (clearEchoTail) {
                 soundEchoGuard.clear()
+                _state.update { if (it.soundEffectActive) it.copy(soundEffectActive = false) else it }
             } else if (active?.isPlayingOrInEchoTail(nowElapsedMs) == true) {
                 soundEchoGuard.isActive(busy = true, nowElapsedMs = nowElapsedMs)
             }
@@ -539,7 +543,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun startWakeTest(threshold: Int) {
-        val request = WakeTest(threshold.coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD))
+        val request = WakeTest(
+            threshold = threshold.coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD),
+            startedAtElapsedMs = SystemClock.elapsedRealtime(),
+        )
         synchronized(callLock) {
             if (!_state.value.wakeTuning || _state.value.wakeTest?.running == true) return
             _state.update {
@@ -548,7 +555,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
         // A stalled or unavailable microphone must not leave the screen waiting forever.
         scope.launch {
-            delay(5000L)
+            delay(6000L)
             _state.update { it.finishWakeTest(request, request.copy(running = false, failed = true)) }
         }
     }
@@ -1258,6 +1265,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         _state.update {
             it.copy(
                 callPhase = CallPhase.IDLE,
+                soundEffectActive = false,
                 hangupSeconds = 0,
                 micRms = 0,
                 liveVideoActive = false,
@@ -1490,7 +1498,16 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
 
     internal fun handleRemoteUnpair(ownerKey: String): Boolean {
         val st = store ?: return false
-        if (!st.unpairIfOwner(ownerKey)) return false
+        val before = st.pairingState()
+        val matchesOwner = before.pairing?.pairingId == ownerKey &&
+            (before.state == SavedPairingState.VALID || before.state == SavedPairingState.REJECTED)
+        if (!matchesOwner) return false
+        if (before.state == SavedPairingState.VALID) {
+            st.unpairIfOwner(ownerKey)
+        } else {
+            before.pairing?.let { runCatching { st.reject(it, hold = false) } }
+        }
+        if (st.loadPairing() != null) return false
         handleAuthUnpaired("remote_unpair", s(R.string.error_remote_unpaired, "Unpaired from Muse"))
         return true
     }
@@ -1583,7 +1600,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     val stopDef = CompletableDeferred<Unit>()
                     linkStopDeferred = stopDef
                     val noiseHost = ServerHosts.noiseHost(pairing.noiseHost)
-                    val sessionStartMs = SystemClock.elapsedRealtime()
+                    val registeredAtMs = AtomicLong(0L)
                     val sessionSeq = nextControlSessionSeq.incrementAndGet()
                     lateinit var session: LinkSession
                     session = LinkSession(
@@ -1596,6 +1613,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                         onCommandEvent = CallDiagnostics::record,
                         ownerGuard = { st.matchesPairing(ownerKey) },
                         onRegistered = { resolvedMuseName ->
+                            registeredAtMs.compareAndSet(0L, SystemClock.elapsedRealtime())
                             CallDiagnostics.record("control", "registered")
                             handleControlRegistered(
                                 ownerKey = ownerKey,
@@ -1619,23 +1637,24 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     if (!isActive) break
                     if (!st.matchesPairing(ownerKey)) continue
 
-                    val livedMs = SystemClock.elapsedRealtime() - sessionStartMs
+                    val regAt = registeredAtMs.get()
+                    val registeredLivedMs = if (regAt > 0L) (SystemClock.elapsedRealtime() - regAt).coerceAtLeast(0L) else 0L
                     when (outcome) {
                         LinkOutcome.UNPAIRED -> {
                             handleRemoteUnpair(ownerKey)
                         }
                         LinkOutcome.AUTH_REJECTED, LinkOutcome.FORBIDDEN -> {
                             links.clearPrewarmedVoiceLink(clearVmCache = true)
-                            delay(backoff.onSessionEnded(outcome, livedMs))
+                            delay(backoff.onSessionEnded(outcome, registeredLivedMs))
                         }
                         LinkOutcome.UNREACHABLE -> {
                             if (wakeJob?.isActive != true) {
                                 wakeJob = launch { st.wake(pairing, vmId) }
                             }
-                            delay(backoff.onSessionEnded(outcome, livedMs))
+                            delay(backoff.onSessionEnded(outcome, registeredLivedMs))
                         }
                         LinkOutcome.STOPPED, LinkOutcome.CLOSED -> {
-                            delay(backoff.onSessionEnded(outcome, livedMs))
+                            delay(backoff.onSessionEnded(outcome, registeredLivedMs))
                         }
                     }
                 }
