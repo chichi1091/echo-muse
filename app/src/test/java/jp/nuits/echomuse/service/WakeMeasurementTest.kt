@@ -109,48 +109,49 @@ class WakeMeasurementTest {
         assertEquals(0.48f, completed.peakScore, 0f)
     }
 
-    @Test fun aVoiceBeforeThePromptStartsThePreparationOver() {
-        /** Returns the frames the detector was fed and cleared at, and the frame of the prompt. */
-        fun run(level: (Int) -> Double): Triple<List<Int>, List<Int>, Int> {
+    @Test fun aVoiceThatEndedBeforeThePromptIsNotPartOfTheTest() {
+        val prepared = WakeMeasurement.PREPARE_FRAMES
+        /** The detector scores 0.3 and fires at [hits]. Returns the result, the window resets and the prompt frame. */
+        fun run(hits: Set<Int>, level: (Int) -> Double): Triple<WakeTest, List<Int>, Int> {
             val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT))
-            val fed = mutableListOf<Int>()
-            val cleared = mutableListOf<Int>()
+            val resets = mutableListOf<Int>()
             var prompt = -1
-            for (frame in 0 until 200) {
+            var peak = 0f
+            for (frame in 0 until prepared + 75) {
                 val done = stepWakeTestFrame(
                     test = test,
                     captureEndElapsedMs = 1_000L + frame * 40L,
                     rms = level(frame),
-                    resetDetector = { cleared += frame; fed.clear() },
-                    resetWindow = {},
+                    resetDetector = {},
+                    resetWindow = { resets += frame; peak = 0f },
                     onPrepared = { prompt = frame },
-                    feedAndMeasure = { fed += frame; false to 0f },
-                    takePeakScore = { 0f },
+                    feedAndMeasure = {
+                        val hit = frame in hits
+                        if (hit) peak = 0.6f
+                        hit to if (hit) 0.3f else 0f
+                    },
+                    takePeakScore = { peak },
                 )
-                if (done != null) return Triple(fed, cleared, prompt)
+                if (done != null) return Triple(done, resets, prompt)
             }
             error("The test never finished")
         }
-        val frames = WakeMeasurement.PREPARE_FRAMES
-        assertEquals(Triple((0 until frames + 75).toList(), listOf(0), frames - 1), run { 12.0 })
-        // "Hey Muse" over frames 5..20: none of it is left in the detector when the prompt appears.
-        assertEquals(
-            Triple((21 until 21 + frames + 75).toList(), listOf(0, 21), 20 + frames),
-            run { if (it in 5..20) 200.0 else 24.0 },
-        )
-        // Already speaking when the preparation begins.
-        assertEquals(
-            Triple((10 until 10 + frames + 75).toList(), listOf(0, 10), 9 + frames),
-            run { if (it < 10) 200.0 else 24.0 },
-        )
-        // The voice being tested, after the prompt, is of course fed.
-        assertEquals(frames - 1, run { if (it >= frames) 900.0 else 24.0 }.third)
-        // Faint sounds in a silent room do not hold the test up; a room that stays loud is tested as it is.
-        assertEquals(frames - 1, run { if (it % 2 == 0) 0.0 else 20.0 }.third)
-        val tv = run { if (it % 5 == 0) 40.0 else 200.0 }
-        assertTrue("prompt=${tv.third}", tv.third in WakeMeasurement.MAX_QUIET_WAIT_FRAMES..WakeMeasurement.MAX_QUIET_WAIT_FRAMES + frames)
-        // Tap, longest wait and measurement fit the 8 s limit of startWakeTest.
-        assertTrue(WakeMeasurement.TAP_SETTLE_MS + (tv.third + 1 + 75) * 40L < 8_000L)
+        // "Hey Muse" ended just before the prompt and fires just after it, into a quiet room.
+        val early = run(setOf(prepared + 3)) { if (it < prepared) 200.0 else 24.0 }
+        assertFalse(early.first.detected)
+        assertEquals(0f, early.first.peakMean, 0f)
+        assertEquals(0f, early.first.peakScore, 0f)
+        assertEquals(75, early.first.means.size)
+        assertEquals(prepared - 1, early.third)
+        // Said again after the prompt: that one counts, from a clean window.
+        val again = run(setOf(prepared + 3, prepared + 40)) { if (it < prepared || it in prepared + 25..prepared + 40) 200.0 else 24.0 }
+        assertTrue(again.first.detected)
+        assertEquals(1, again.first.means.count { it > 0f })
+        assertEquals(listOf(prepared - 1, prepared + 25), again.second)
+        // Nothing was said early. An unsteady room neither delays the prompt nor hides the call.
+        val normal = run(setOf(prepared + 20)) { if (it >= prepared + 5) 90.0 else if (it % 4 == 0) 60.0 else 20.0 }
+        assertTrue(normal.first.detected)
+        assertEquals(prepared - 1, normal.third)
     }
 
     @Test fun touchDownHoldPausesDetectorWithoutColdResetAndReleasesOnCancelOrTestStart() {

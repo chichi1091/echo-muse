@@ -23,7 +23,7 @@ data class WakeTest(
 }
 
 internal enum class SettleStep {
-    /** Not fed: the frame may contain the tap that started the test, or someone speaking before being asked to. */
+    /** Not fed: the frame may contain the tap that started the test. */
     SETTLING,
     /** First clean frame: clear the detector, then feed it. */
     PREPARE,
@@ -31,6 +31,10 @@ internal enum class SettleStep {
     PREPARING,
     /** Last preparing frame: the three seconds start with the next one. */
     PREPARED,
+    /** Only what was said while preparing can score here: feed it, but count it as silence. */
+    LEFTOVER,
+    /** First frame that may be a new voice after [LEFTOVER]: clear the scores, then measure. */
+    READY_AFTER_LEFTOVER,
     READY,
 }
 
@@ -87,23 +91,20 @@ internal class WakeMeasurement(val request: WakeTest) {
          */
         const val PREPARE_FRAMES = 15
         /**
-         * The detector remembers a voice for over a second, so "Hey Muse" said too early would be
-         * reported as heard during the test. A frame this many times louder than the room starts
-         * the preparation over; below [ROOM_FLOOR_RMS] every room counts as equally quiet.
+         * The detector remembers a voice for over a second. After the prompt, until something is
+         * at least this loud compared with the preparation, a score can only come from a voice
+         * that was already over, so it is not part of the test.
          */
-        const val VOICE_RATIO = 1.4
-        const val ROOM_FLOOR_RMS = 15.0
-        /** A room that never gets quiet, such as one with a TV on, is tested as it is. */
-        const val MAX_QUIET_WAIT_FRAMES = 75
+        const val VOICE_RATIO = 0.5
         const val FRAME_MS = RealtimeVoiceCall.FRAME_MS
     }
 
     private val means = mutableListOf<Float>()
     private var detected = false
-    private var tapSettled = false
     private var preparedFrames = 0
-    private var waitedFrames = 0
-    private var roomRms = Double.MAX_VALUE
+    private var preparePeakRms = 0.0
+    private var leftover = false
+    private var voiceMayHaveStarted = false
 
     /**
      * [captureEndElapsedMs] is when the frame was recorded, not when it was read, so a late
@@ -111,21 +112,21 @@ internal class WakeMeasurement(val request: WakeTest) {
      * [rms] is the frame's level before automatic gain.
      */
     fun step(captureEndElapsedMs: Long?, rms: Double, frameDurationMs: Long = FRAME_MS): SettleStep {
-        if (!tapSettled && (captureEndElapsedMs == null ||
+        if (preparedFrames == 0 && (captureEndElapsedMs == null ||
                 captureEndElapsedMs - frameDurationMs < request.startedAtElapsedMs + TAP_SETTLE_MS)
         ) return SettleStep.SETTLING
-        tapSettled = true
-        if (preparedFrames == PREPARE_FRAMES) return SettleStep.READY
-        if (waitedFrames++ < MAX_QUIET_WAIT_FRAMES) {
-            val level = rms.coerceAtLeast(ROOM_FLOOR_RMS)
-            // Quieter than what seemed to be the room: that was a voice, and it is in the detector.
-            if (level * VOICE_RATIO < roomRms) preparedFrames = 0
-            roomRms = minOf(roomRms, level)
-            if (level > roomRms * VOICE_RATIO) {
-                preparedFrames = 0
-                return SettleStep.SETTLING
+        if (preparedFrames == PREPARE_FRAMES) {
+            if (voiceMayHaveStarted) return SettleStep.READY
+            voiceMayHaveStarted = rms >= preparePeakRms * VOICE_RATIO
+            val hadLeftover = leftover
+            leftover = !voiceMayHaveStarted
+            return when {
+                leftover -> SettleStep.LEFTOVER
+                hadLeftover -> SettleStep.READY_AFTER_LEFTOVER
+                else -> SettleStep.READY
             }
         }
+        preparePeakRms = maxOf(preparePeakRms, rms)
         return when (++preparedFrames) {
             1 -> SettleStep.PREPARE
             PREPARE_FRAMES -> SettleStep.PREPARED
@@ -140,7 +141,7 @@ internal class WakeMeasurement(val request: WakeTest) {
     }
 
     fun result(peakScore: Float) = request.copy(
-        running = false, detected = detected, peakScore = peakScore,
+        running = false, detected = detected, peakScore = if (leftover) 0f else peakScore,
         peakMean = means.max(), means = means.toList(),
     )
 }

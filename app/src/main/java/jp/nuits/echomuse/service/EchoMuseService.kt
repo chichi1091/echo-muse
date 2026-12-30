@@ -558,7 +558,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         }
         // A stalled or unavailable microphone must not leave the screen waiting forever.
         scope.launch {
-            delay(8000L)
+            delay(6000L)
             _state.update { it.finishWakeTest(request, request.copy(running = false, failed = true)) }
         }
     }

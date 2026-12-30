@@ -101,7 +101,7 @@ internal fun stepWakeTestFrame(
     takePeakScore: () -> Float,
 ): WakeTest? {
     val threshold = test.request.threshold / 100f
-    when (test.step(captureEndElapsedMs, rms, frameDurationMs)) {
+    when (val step = test.step(captureEndElapsedMs, rms, frameDurationMs)) {
         SettleStep.SETTLING -> Unit
         SettleStep.PREPARE -> {
             resetDetector(threshold)
@@ -113,7 +113,12 @@ internal fun stepWakeTestFrame(
             resetWindow(threshold)
             onPrepared()
         }
-        SettleStep.READY -> {
+        SettleStep.LEFTOVER -> {
+            feedAndMeasure()
+            if (test.append(0f, false)) return test.result(takePeakScore())
+        }
+        SettleStep.READY, SettleStep.READY_AFTER_LEFTOVER -> {
+            if (step == SettleStep.READY_AFTER_LEFTOVER) resetWindow(threshold)
             val (hit, peakWindowMean) = feedAndMeasure()
             if (test.append(peakWindowMean, hit)) return test.result(takePeakScore())
         }
