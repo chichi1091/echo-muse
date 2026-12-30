@@ -276,6 +276,8 @@ class MainActivity : Activity() {
     private lateinit var pinnedNoticeView: TextView
     private lateinit var standbyNightBtn: TextView
     private lateinit var tmFriendsNightBtn: TextView
+    private lateinit var tmFriendsMicBtn: TextView
+    private lateinit var tmFriendsNotice: TextView
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
     private lateinit var standbyAvatarVideo: TextureView
@@ -722,7 +724,7 @@ class MainActivity : Activity() {
             contentDescription = "TMタマフレンズを表示"
             setOnClickListener {
                 walk.stop()
-                tmFriendsContainer.visibility = View.VISIBLE
+                EchoMuseRuntime.setTmFriendsSelected(true)
             }
         }
         panel.place(tmFriends, 338, 372, 140, 74)
@@ -741,26 +743,34 @@ class MainActivity : Activity() {
             loadUrl("file:///android_asset/tm-tama-friends/index.html")
         }
         addView(webView, MATCH_PARENT, MATCH_PARENT)
-        val container = this
         val back = label("← 戻る", 22, true).apply {
             setTextColor(ink)
             background = roundedBg(mint, 30f)
             contentDescription = "Echo Museの画面に戻る"
-            setOnClickListener { container.visibility = View.GONE }
+            setOnClickListener { EchoMuseRuntime.setTmFriendsSelected(false) }
         }
         place(back, 796, 414, 140, 52)
         tmFriendsNightBtn = roundButton(R.drawable.ic_moon, getString(R.string.cd_night_mode)) { EchoMuseRuntime.toggleNightDim() }.apply {
             background = roundedBg(0xCC253555.toInt(), 27f, 0x66FFFFFF, 1)
         }
         place(tmFriendsNightBtn, 730, 413, 54, 54)
-        val talkFromTm = roundButton(R.drawable.ic_mic, "Echo Museと話す") {
-            container.visibility = View.GONE
-            EchoMuseRuntime.startVoiceCall()
+        tmFriendsNotice = label("", 18).apply {
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(16, 0, 16, 0)
+            background = roundedBg(0xCC253555.toInt(), 27f)
+            visibility = View.GONE
+        }
+        place(tmFriendsNotice, 254, 413, 464, 54)
+        tmFriendsMicBtn = roundButton(R.drawable.ic_mic, "Echo Museと話す") {
+            standbyPrimaryCard.performClick()
         }.apply {
             background = roundedBg(mint, 27f)
             icon(R.drawable.ic_mic, 26, ink)
         }
-        place(talkFromTm, 188, 413, 54, 54)
+        place(tmFriendsMicBtn, 188, 413, 54, 54)
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -1370,11 +1380,11 @@ class MainActivity : Activity() {
         val showSuspended = stage == ScreenStage.STANDBY && st.suspendedVmId != null
         suspendedPanel.visibility = if (showSuspended) View.VISIBLE else View.GONE
         standbyContainer.visibility = if (stage == ScreenStage.STANDBY && !showSuspended) View.VISIBLE else View.GONE
-        if (stage != ScreenStage.STANDBY || showSuspended) tmFriendsContainer.visibility = View.GONE
+        tmFriendsContainer.visibility = if (st.showTmFriends) View.VISIBLE else View.GONE
         callContainer.visibility = if (stage == ScreenStage.CALL) View.VISIBLE else View.GONE
         setupContainer.visibility = if (stage == ScreenStage.SETUP) View.VISIBLE else View.GONE
 
-        if (stage != ScreenStage.STANDBY || showSuspended) walk.stop()
+        if (stage != ScreenStage.STANDBY || showSuspended || st.showTmFriends) walk.stop()
         // Live H.264 and avatar clips share the hardware decoder, so release the clip first.
         if (stage == ScreenStage.SETUP || (stage == ScreenStage.CALL && st.videoCallEnabled)) releaseClip()
         ensureStillBitmapLoaded(st.avatarAssets)
@@ -1419,6 +1429,19 @@ class MainActivity : Activity() {
             micState.setTextColor(0xFFFF949A.toInt())
             micState.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 25,
                 if (muted) 0xFFFF949A.toInt() else mint)
+        }
+        if (tmFriendsMicBtn.tag != muted) {
+            tmFriendsMicBtn.tag = muted
+            tmFriendsMicBtn.background = roundedBg(if (muted) 0xCC253555.toInt() else mint, 27f)
+            tmFriendsMicBtn.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 26,
+                if (muted) 0xFFFF949A.toInt() else ink)
+            tmFriendsMicBtn.contentDescription = if (muted) getString(R.string.cd_mic_off) else "Echo Museと話す"
+        }
+        tmFriendsMicBtn.isEnabled = !blocked
+        val tmNotice = st.tmFriendsNotice
+        if (tmFriendsNotice.text.toString() != tmNotice) {
+            tmFriendsNotice.text = tmNotice
+            tmFriendsNotice.visibility = if (tmNotice.isEmpty()) View.GONE else View.VISIBLE
         }
         for (button in listOf(standbyNightBtn, tmFriendsNightBtn)) {
             if (button.tag != st.nightDimEnabled) {
