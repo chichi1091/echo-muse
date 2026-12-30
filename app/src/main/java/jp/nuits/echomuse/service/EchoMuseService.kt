@@ -48,12 +48,14 @@ import jp.nuits.echomuse.audio.EarconPlayer
 import jp.nuits.echomuse.ui.MainActivity
 import jp.nuits.muse.audio.AndroidPcm24kTrack
 import jp.nuits.muse.audio.AndroidSoundPlayer
+import jp.nuits.muse.audio.PlaybackEchoGuard
 import jp.nuits.muse.audio.SoundPlayer
 import jp.nuits.muse.audio.soundPlayCommand
 import jp.nuits.muse.ble.AndroidBlePairingServer
 import jp.nuits.muse.protocol.AuthRejectionGate
 import jp.nuits.muse.protocol.AvatarAssets
 import jp.nuits.muse.protocol.AvatarSync
+import jp.nuits.muse.protocol.CallSilenceConfig
 import jp.nuits.muse.protocol.CallSilenceTimer
 import jp.nuits.muse.protocol.Command
 import jp.nuits.muse.protocol.CommandFailure
@@ -157,13 +159,12 @@ object EchoMuseRuntime {
     internal fun shouldMuteCallMicForSound(
         busy: Boolean = synchronized(soundPlayerLock) { soundPlayer?.state == SoundPlayer.State.BUSY },
         nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-    ): Boolean {
-        if (busy) {
-            soundEchoTailUntilMs = nowElapsedMs + SOUND_ECHO_TAIL_MS
-            return true
-        }
-        return nowElapsedMs < soundEchoTailUntilMs
-    }
+    ): Boolean = soundEchoGuard.isActive(busy, nowElapsedMs)
+
+    internal fun callSilenceConfigFor(wakeGeneration: Long?): CallSilenceConfig =
+        CallSilenceConfig(
+            initialTimeoutMs = if (wakeGeneration != null) WAKE_CALL_INITIAL_SILENCE_MS else MANUAL_CALL_INITIAL_SILENCE_MS,
+        )
 
     private fun isMediaMuted(): Boolean {
         val audio = appContext?.getSystemService(AudioManager::class.java) ?: return false
@@ -173,7 +174,7 @@ object EchoMuseRuntime {
     internal fun closeSoundPlayer() {
         val current = synchronized(soundPlayerLock) {
             soundInterruptions.incrementAndGet()
-            soundEchoTailUntilMs = 0L
+            soundEchoGuard.clear()
             soundPlayer.also { soundPlayer = null }
         }
         try {
@@ -216,12 +217,14 @@ object EchoMuseRuntime {
     private const val POST_HANGUP_GUARD_MS = 1_000L
     private const val WAKE_CHIME_MUTE_MS = 340L
     private const val READY_CHIME_MUTE_MS = 190L
+    private const val END_CHIME_MUTE_MS = 470L
     private const val SOUND_ECHO_TAIL_MS = 220L
+    private const val WAKE_CALL_INITIAL_SILENCE_MS = 5_000L
+    private const val MANUAL_CALL_INITIAL_SILENCE_MS = 7_000L
     private const val AVATAR_SYNC_INTERVAL_MS = 10_000L
     private const val CALL_AVATAR_SYNC_INTERVAL_MS = 2_000L
 
-    @Volatile
-    private var soundEchoTailUntilMs: Long = 0L
+    private val soundEchoGuard = PlaybackEchoGuard(SOUND_ECHO_TAIL_MS)
 
     @Volatile
     private var currentCall: RealtimeCall? = null
@@ -296,6 +299,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 appContext = ctx
                 val prefs = ctx.getSharedPreferences("wake", Context.MODE_PRIVATE)
                 val threshold = prefs.getInt("threshold", WakeTest.DEFAULT)
+                    .coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD)
                 val wakeEnabled = prefs.getBoolean("enabled", true)
                 _state.update { it.copy(wakeThreshold = threshold, wakeWordEnabled = wakeEnabled) }
                 val dir = File(ctx.filesDir, "musegadget")
@@ -495,7 +499,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun startWakeTest(threshold: Int) {
-        val request = WakeTest(threshold)
+        val request = WakeTest(threshold.coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD))
         synchronized(callLock) {
             if (!_state.value.wakeTuning || _state.value.wakeTest?.running == true) return
             _state.update { it.copy(wakeTest = request) }
@@ -508,14 +512,15 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
     }
 
     fun endWakeTuning(threshold: Int? = null) {
+        val clamped = threshold?.coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD)
         synchronized(callLock) {
             if (!_state.value.wakeTuning) return
-            if (threshold != null) {
+            if (clamped != null) {
                 appContext?.getSharedPreferences("wake", Context.MODE_PRIVATE)
-                    ?.edit()?.putInt("threshold", threshold)?.apply()
+                    ?.edit()?.putInt("threshold", clamped)?.apply()
             }
             _state.update {
-                it.copy(wakeTuning = false, wakeTest = null, wakeThreshold = threshold ?: it.wakeThreshold)
+                it.copy(wakeTuning = false, wakeTest = null, wakeThreshold = clamped ?: it.wakeThreshold)
             }
             wakeCalls.reset()
         }
@@ -963,7 +968,10 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     deviceLatencyMs = { capture.inputLatencyMs },
                 ) { isCallGenActive(callGen) }
 
-                val silenceTimer = CallSilenceTimer(isBusy = ::shouldMuteCallMicForSound) { seconds ->
+                val silenceTimer = CallSilenceTimer(
+                    config = callSilenceConfigFor(wakeGeneration),
+                    isBusy = ::shouldMuteCallMicForSound,
+                ) { seconds ->
                     if (isCallGenActive(callGen)) {
                         _state.update { if (isCallGenActive(callGen)) it.copy(hangupSeconds = seconds) else it }
                         Log.i(TAG, "Silence countdown: $seconds")
@@ -1098,6 +1106,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 }
                 if (endedAsActiveCall) {
                     closeSoundPlayer()
+                    soundEchoGuard.suppressFor(END_CHIME_MUTE_MS)
                     resetCallState(SystemClock.elapsedRealtime() + POST_HANGUP_GUARD_MS)
                     EarconPlayer.playEndChime()
                     resumeAfterCall(500L)
@@ -1185,6 +1194,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         resetCallState(guardUntil)
         if (wasActive) {
             closeSoundPlayer()
+            soundEchoGuard.suppressFor(END_CHIME_MUTE_MS)
             EarconPlayer.playEndChime()
         }
 

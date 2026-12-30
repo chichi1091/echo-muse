@@ -17,14 +17,34 @@ data class WakeTest(
         const val DEFAULT = 22
         const val HIGH = 13
         const val MIN_THRESHOLD = 10
-        const val MAX_THRESHOLD = LOW
+        const val MAX_THRESHOLD = 50
     }
 }
 
+internal enum class SettleStep {
+    SETTLING,
+    SETTLED_NOW,
+    READY,
+}
+
 /** Audio-thread only. Keep one maximum per 40 ms frame, never the microphone PCM. */
-internal class WakeMeasurement(val request: WakeTest) {
+internal class WakeMeasurement(
+    val request: WakeTest,
+    private var settleFramesRemaining: Int = 0,
+) {
+    companion object {
+        /** 5 * 40 ms = 200 ms post-tap settle window to ignore the finger-tap thud on screen. */
+        const val TAP_SETTLE_FRAMES = 5
+    }
+
     private val means = mutableListOf<Float>()
     private var detected = false
+
+    fun stepSettle(): SettleStep {
+        if (settleFramesRemaining <= 0) return SettleStep.READY
+        settleFramesRemaining -= 1
+        return if (settleFramesRemaining == 0) SettleStep.SETTLED_NOW else SettleStep.SETTLING
+    }
 
     fun append(mean: Float, woke: Boolean): Boolean {
         means.add(mean)

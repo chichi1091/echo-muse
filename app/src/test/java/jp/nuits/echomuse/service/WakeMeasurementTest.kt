@@ -50,4 +50,46 @@ class WakeMeasurementTest {
             EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
         }
     }
+
+    @Test fun tapSettleWindowSkipsInitialFramesAndClearsBeforeThreeSecondMeasurement() {
+        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT), WakeMeasurement.TAP_SETTLE_FRAMES)
+        repeat(WakeMeasurement.TAP_SETTLE_FRAMES - 1) {
+            assertEquals(SettleStep.SETTLING, test.stepSettle())
+        }
+        assertEquals(SettleStep.SETTLED_NOW, test.stepSettle())
+        repeat(74) {
+            assertEquals(SettleStep.READY, test.stepSettle())
+            assertFalse(test.append(0.05f, false))
+        }
+        assertEquals(SettleStep.READY, test.stepSettle())
+        assertTrue(test.append(0.24f, true))
+        val result = test.result(0.41f)
+        assertTrue(result.detected)
+        assertEquals(75, result.means.size)
+        assertEquals(0.24f, result.peakMean, 0f)
+        assertEquals(0.41f, result.peakScore, 0f)
+    }
+
+    @Test fun thresholdRangeSupportsUpToPointFiveZeroAndClampsOutOfRangeInputs() {
+        assertEquals(50, WakeTest.MAX_THRESHOLD)
+        val ready = EchoMuseUiState(isPaired = true, hasSdkToken = true)
+        EchoMuseRuntime.attachStoreForTest(null, initialState = ready)
+        try {
+            assertTrue(EchoMuseRuntime.beginWakeTuning())
+            EchoMuseRuntime.startWakeTest(50)
+            assertEquals(50, EchoMuseRuntime.state.value.wakeTest!!.threshold)
+            EchoMuseRuntime.endWakeTuning(50)
+            assertEquals(50, EchoMuseRuntime.state.value.wakeThreshold)
+
+            assertTrue(EchoMuseRuntime.beginWakeTuning())
+            EchoMuseRuntime.endWakeTuning(99)
+            assertEquals(WakeTest.MAX_THRESHOLD, EchoMuseRuntime.state.value.wakeThreshold)
+
+            assertTrue(EchoMuseRuntime.beginWakeTuning())
+            EchoMuseRuntime.endWakeTuning(1)
+            assertEquals(WakeTest.MIN_THRESHOLD, EchoMuseRuntime.state.value.wakeThreshold)
+        } finally {
+            EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
+        }
+    }
 }

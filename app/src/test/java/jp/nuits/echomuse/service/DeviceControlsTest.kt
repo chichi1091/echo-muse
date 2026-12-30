@@ -248,13 +248,49 @@ class DeviceControlsTest {
     }
 
     @Test fun wakeDetectorResetsWhenResumingAfterDetectionPause() {
-        // Initial start -> reset
+        // Initial start -> cold reset
         assertTrue(shouldResetWakeDetector(wasFeeding = false, willFeed = true, detectorGeneration = -1L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
+        assertEquals(
+            WakeResetAction.COLD,
+            wakeDetectorResetAction(wasFeeding = false, willFeed = true, detectorGeneration = -1L, currentGeneration = 0L, previousRequest = null, currentRequest = null),
+        )
         // Continuous detection without generation change -> do not reset
         assertFalse(shouldResetWakeDetector(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
-        // Entering pause (e.g. hardware mic mute) -> no reset needed while idle
+        assertEquals(
+            WakeResetAction.NONE,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null),
+        )
+        // Entering pause (e.g. hardware mic mute or sound playback) -> no reset needed while idle
         assertFalse(shouldResetWakeDetector(wasFeeding = true, willFeed = false, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
-        // Resuming from pause with the same generation -> must reset stale window
+        assertEquals(
+            WakeResetAction.NONE,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = false, detectorGeneration = 0L, currentGeneration = 1L, previousRequest = null, currentRequest = null),
+        )
+        // Resuming from pause with the same generation -> must cold-reset stale stream
         assertTrue(shouldResetWakeDetector(wasFeeding = false, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null))
+        assertEquals(
+            WakeResetAction.COLD,
+            wakeDetectorResetAction(wasFeeding = false, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = null),
+        )
+        // Starting or retrying a sensitivity test while already feeding room audio -> warm window reset preserves microfrontend noise floor
+        val req1 = WakeTest(22)
+        val req2 = WakeTest(35)
+        assertEquals(
+            WakeResetAction.WARM_WINDOW,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = null, currentRequest = req1),
+        )
+        assertEquals(
+            WakeResetAction.WARM_WINDOW,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 0L, previousRequest = req1, currentRequest = req2),
+        )
+        assertEquals(
+            WakeResetAction.WARM_WINDOW,
+            wakeDetectorResetAction(wasFeeding = true, willFeed = true, detectorGeneration = 0L, currentGeneration = 1L, previousRequest = null, currentRequest = null),
+        )
+    }
+
+    @Test fun wakeTriggeredCallsUseShorterInitialSilenceTimeoutThanManualCalls() {
+        assertEquals(5_000L, EchoMuseRuntime.callSilenceConfigFor(wakeGeneration = 1L).initialTimeoutMs)
+        assertEquals(7_000L, EchoMuseRuntime.callSilenceConfigFor(wakeGeneration = null).initialTimeoutMs)
     }
 }
