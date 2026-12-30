@@ -495,7 +495,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (enabled) pendingEndCalls.resumeListening()
         val stop = synchronized(callLock) {
             _state.update {
-                it.copy(wakeWordEnabled = enabled, wakeTuning = false, wakeTest = null).clearEndWarning()
+                it.copy(
+                    wakeWordEnabled = enabled,
+                    wakeTuning = false,
+                    wakeTest = null,
+                    wakeTestInputHeld = false,
+                    wakeTestSettling = false,
+                ).clearEndWarning()
             }
             if (enabled) {
                 wakeCalls.reset()
@@ -510,16 +516,35 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         if (isCallActive || !state.wakeWordEnabled || state.effectiveStage != ScreenStage.STANDBY) {
             return false
         }
-        _state.update { it.copy(wakeTuning = true, wakeTest = null, wakeListeningActive = false) }
+        _state.update {
+            it.copy(
+                wakeTuning = true,
+                wakeTest = null,
+                wakeTestInputHeld = false,
+                wakeTestSettling = false,
+                wakeListeningActive = false,
+            )
+        }
         wakeCalls.reset()
         true
+    }
+
+    fun setWakeTestInputHold(held: Boolean) {
+        synchronized(callLock) {
+            _state.update { st ->
+                val activeHold = held && st.wakeTuning && st.wakeTest?.running != true
+                if (st.wakeTestInputHeld == activeHold) st else st.copy(wakeTestInputHeld = activeHold)
+            }
+        }
     }
 
     fun startWakeTest(threshold: Int) {
         val request = WakeTest(threshold.coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD))
         synchronized(callLock) {
             if (!_state.value.wakeTuning || _state.value.wakeTest?.running == true) return
-            _state.update { it.copy(wakeTest = request) }
+            _state.update {
+                it.copy(wakeTest = request, wakeTestInputHeld = false, wakeTestSettling = true)
+            }
         }
         // A stalled or unavailable microphone must not leave the screen waiting forever.
         scope.launch {
@@ -537,7 +562,13 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     ?.edit()?.putInt("threshold", clamped)?.apply()
             }
             _state.update {
-                it.copy(wakeTuning = false, wakeTest = null, wakeThreshold = clamped ?: it.wakeThreshold)
+                it.copy(
+                    wakeTuning = false,
+                    wakeTest = null,
+                    wakeTestInputHeld = false,
+                    wakeTestSettling = false,
+                    wakeThreshold = clamped ?: it.wakeThreshold,
+                )
             }
             wakeCalls.reset()
         }
@@ -983,7 +1014,6 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     buffer = preRollBuffer,
                     muteInput = ::shouldMuteCallMicForSound,
                     deviceLatencyMs = { capture.inputLatencyMs },
-                    gainScale = { capture.autoGainScale },
                 ) { isCallGenActive(callGen) }
 
                 val silenceTimer = CallSilenceTimer(

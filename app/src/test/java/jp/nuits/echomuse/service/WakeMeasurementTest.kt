@@ -97,11 +97,13 @@ class WakeMeasurementTest {
         val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT), WakeMeasurement.TAP_SETTLE_FRAMES)
         val fedFrames = mutableListOf<Int>()
         val resets = mutableListOf<Float>()
+        var settledAt = -1
         var completed: WakeTest? = null
         for (frame in 0 until 80) {
             val result = stepWakeTestFrame(
                 test = test,
                 resetWindow = { resets += it },
+                onSettled = { settledAt = frame },
                 feedAndMeasure = {
                     fedFrames += frame
                     (frame == 40) to if (frame == 40) 0.25f else 0.04f
@@ -115,6 +117,7 @@ class WakeMeasurementTest {
             }
         }
         // Frames 0..4 (200 ms tap-thud settle window) never feed the wake-word detector.
+        assertEquals(4, settledAt)
         assertEquals((5 until 80).toList(), fedFrames)
         assertEquals(listOf(0.22f), resets)
         assertNotNull(completed)
@@ -122,6 +125,51 @@ class WakeMeasurementTest {
         assertEquals(75, completed.means.size)
         assertEquals(0.25f, completed.peakMean, 0f)
         assertEquals(0.48f, completed.peakScore, 0f)
+    }
+
+    @Test fun touchDownHoldPausesDetectorWithoutColdResetAndReleasesOnCancelOrTestStart() {
+        // Normal standby / tuning idle feeds detector; touch-down hold pauses feeding during tuning idle only.
+        assertTrue(shouldFeedWakeDetector(willFeed = true, wakeTuning = false, hasRunningTest = false, wakeTestInputHeld = true))
+        assertTrue(shouldFeedWakeDetector(willFeed = true, wakeTuning = true, hasRunningTest = false, wakeTestInputHeld = false))
+        assertFalse(shouldFeedWakeDetector(willFeed = true, wakeTuning = true, hasRunningTest = false, wakeTestInputHeld = true))
+        assertTrue(shouldFeedWakeDetector(willFeed = true, wakeTuning = true, hasRunningTest = true, wakeTestInputHeld = true))
+        assertFalse(shouldFeedWakeDetector(willFeed = false, wakeTuning = true, hasRunningTest = false, wakeTestInputHeld = false))
+
+        val ready = EchoMuseUiState(isPaired = true, hasSdkToken = true)
+        EchoMuseRuntime.attachStoreForTest(null, initialState = ready)
+        try {
+            // Outside tuning, hold is ignored.
+            EchoMuseRuntime.setWakeTestInputHold(true)
+            assertFalse(EchoMuseRuntime.state.value.wakeTestInputHeld)
+
+            assertTrue(EchoMuseRuntime.beginWakeTuning())
+            EchoMuseRuntime.setWakeTestInputHold(true)
+            assertTrue(EchoMuseRuntime.state.value.wakeTestInputHeld)
+            assertFalse(EchoMuseRuntime.state.value.wakeTestSettling)
+
+            // Cancelling the press returns cleanly to normal warm tuning.
+            EchoMuseRuntime.setWakeTestInputHold(false)
+            assertFalse(EchoMuseRuntime.state.value.wakeTestInputHeld)
+
+            // Pressing then clicking transitions atomically from hold -> settling=true.
+            EchoMuseRuntime.setWakeTestInputHold(true)
+            assertTrue(EchoMuseRuntime.state.value.wakeTestInputHeld)
+            EchoMuseRuntime.startWakeTest(WakeTest.DEFAULT)
+            val started = EchoMuseRuntime.state.value
+            val req = requireNotNull(started.wakeTest)
+            assertTrue(req.running)
+            assertFalse(started.wakeTestInputHeld)
+            assertTrue(started.wakeTestSettling)
+
+            // Once 200 ms settle completes, markWakeTestReady clears settling without replacing WakeTest identity.
+            val readyToSpeak = started.markWakeTestReady(req)
+            assertSame(req, readyToSpeak.wakeTest)
+            assertFalse(readyToSpeak.wakeTestSettling)
+            // Stale requests are ignored.
+            assertSame(started, started.markWakeTestReady(req.copy()))
+        } finally {
+            EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
+        }
     }
 
     @Test fun shortSoundEffectAndInterruptionHoldEchoSuppressionThrough220msTail() {

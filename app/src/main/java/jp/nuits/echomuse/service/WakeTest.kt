@@ -58,5 +58,10 @@ internal class WakeMeasurement(
     )
 }
 
+internal fun EchoMuseUiState.markWakeTestReady(request: WakeTest): EchoMuseUiState =
+    if (wakeTuning && wakeTest === request) copy(wakeTestSettling = false) else this
+
 internal fun EchoMuseUiState.finishWakeTest(request: WakeTest, result: WakeTest): EchoMuseUiState =
-    if (wakeTuning && wakeTest === request) copy(wakeTest = result) else this
+    if (wakeTuning && wakeTest === request) {
+        copy(wakeTest = result, wakeTestSettling = false, wakeTestInputHeld = false)
+    } else this

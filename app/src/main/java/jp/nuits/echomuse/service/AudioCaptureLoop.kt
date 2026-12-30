@@ -74,15 +74,24 @@ internal fun shouldResetWakeDetector(
     currentRequest = currentRequest,
 ) != WakeResetAction.NONE
 
+internal fun shouldFeedWakeDetector(
+    willFeed: Boolean,
+    wakeTuning: Boolean,
+    hasRunningTest: Boolean,
+    wakeTestInputHeld: Boolean,
+): Boolean = willFeed && !(wakeTuning && !hasRunningTest && wakeTestInputHeld)
+
 internal fun stepWakeTestFrame(
     test: WakeMeasurement,
     resetWindow: (Float) -> Unit,
+    onSettled: () -> Unit = {},
     feedAndMeasure: () -> Pair<Boolean, Float>,
     takePeakScore: () -> Float,
 ): WakeTest? = when (test.stepSettle()) {
     SettleStep.SETTLING -> null
     SettleStep.SETTLED_NOW -> {
         resetWindow(test.request.threshold / 100f)
+        onSettled()
         null
     }
     SettleStep.READY -> {
@@ -107,8 +116,6 @@ internal class AudioCaptureLoop(
     private var activeRecord: AndroidMic24kCapture? = null
     val inputLatencyMs: Long
         get() = activeRecord?.inputLatencyMs ?: 0L
-    val autoGainScale: Double
-        get() = activeRecord?.autoGainScale ?: 1.0
 
     fun ensureAudioLoop() {
         if (audioLoopJob?.isActive == true) return
@@ -151,8 +158,9 @@ internal class AudioCaptureLoop(
                         val callActive = isCallActive()
                         if (callActive) {
                             val callFrame = if (soundSuppressed) ByteArray(pcmBytes.size) else pcmBytes
+                            val callScale = if (soundSuppressed) 1.0 else captured.autoGainScale
                             try {
-                                preRollBuffer.pushFrame(callFrame, nowElapsed)
+                                preRollBuffer.pushFrame(callFrame, nowElapsed, callScale)
                             } catch (_: WakeWordBacklogException) {
                                 onOverflow()
                                 continue
@@ -208,12 +216,19 @@ internal class AudioCaptureLoop(
                         wasFeedingDetector = willFeed
 
                         var woke = false
-                        if (willFeed) {
+                        val feedNow = shouldFeedWakeDetector(
+                            willFeed = willFeed,
+                            wakeTuning = curState.wakeTuning,
+                            hasRunningTest = request != null,
+                            wakeTestInputHeld = curState.wakeTestInputHeld,
+                        )
+                        if (feedNow) {
                             val test = measurement
                             if (test != null) {
                                 val completed = stepWakeTestFrame(
                                     test = test,
                                     resetWindow = detector::resetWindow,
+                                    onSettled = { _state.update { it.markWakeTestReady(test.request) } },
                                     feedAndMeasure = {
                                         val hit = detector.feedPcm(
                                             captured.nativePcm,
@@ -262,6 +277,8 @@ internal class AudioCaptureLoop(
                         val test = state.wakeTest
                         state.copy(
                             wakeListeningActive = false,
+                            wakeTestInputHeld = false,
+                            wakeTestSettling = false,
                             wakeTest = if (test?.running == true) test.copy(running = false, failed = true) else test,
                         )
                     }

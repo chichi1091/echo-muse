@@ -48,6 +48,8 @@ data class EchoMuseUiState(
     val wakeThreshold: Int = WakeTest.DEFAULT,
     val wakeTuning: Boolean = false,
     val wakeTest: WakeTest? = null,
+    val wakeTestInputHeld: Boolean = false,
+    val wakeTestSettling: Boolean = false,
     val wakeListeningActive: Boolean = false,
     val hardwareMicMuted: Boolean = false,
     val micRms: Int = 0,

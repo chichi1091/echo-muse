@@ -1,6 +1,7 @@
 package jp.nuits.echomuse.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
@@ -995,7 +996,27 @@ class MainActivity : Activity() {
         private val current = label("", 26, true)
         private val note = caption()
         private val save = button(getString(R.string.tune_save)) { EchoMuseRuntime.endWakeTuning(draft) }
-        private val test = button("") { EchoMuseRuntime.startWakeTest(draft) }
+        @SuppressLint("ClickableViewAccessibility")
+        private val test = button("") { EchoMuseRuntime.startWakeTest(draft) }.apply {
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> if (v.isEnabled) EchoMuseRuntime.setWakeTestInputHold(true)
+                    MotionEvent.ACTION_CANCEL -> EchoMuseRuntime.setWakeTestInputHold(false)
+                    MotionEvent.ACTION_UP -> {
+                        val inside = v.isPressed &&
+                            event.x in 0f..v.width.toFloat() &&
+                            event.y in 0f..v.height.toFloat()
+                        if (!inside) {
+                            EchoMuseRuntime.setWakeTestInputHold(false)
+                        } else {
+                            // Keep detector input paused until View's posted PerformClick transitions into WakeTest.
+                            v.post { v.post { EchoMuseRuntime.setWakeTestInputHold(false) } }
+                        }
+                    }
+                }
+                false
+            }
+        }
         private val choices = presets.mapValues { (cutoff, title) ->
             button(getString(title)) { changeTo(cutoff) }
         }
@@ -1087,12 +1108,14 @@ class MainActivity : Activity() {
             }
             val trial = st.wakeTest
             val running = trial?.running == true
+            val settling = running && st.wakeTestSettling
             val failed = trial?.failed == true
             val result = trial?.takeUnless { running || failed }
             val changed = result != null && result.threshold != draft
             val color = if (failed || result?.detected == false) amber else mint
             status.setTextColor(color)
             status.setText(when {
+                settling -> R.string.tune_preparing
                 running -> R.string.tune_speak
                 failed -> R.string.tune_failed
                 result == null -> R.string.tune_ready

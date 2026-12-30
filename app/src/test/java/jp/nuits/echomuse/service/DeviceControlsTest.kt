@@ -234,27 +234,31 @@ class DeviceControlsTest {
         EchoMuseRuntime.closeSoundPlayer(clearEchoTail = true)
     }
 
-    @Test fun callInputForwardsDeviceAndBacklogInputLatencyWithinSdkCap() {
+    @Test fun callInputForwardsDeviceAndBacklogInputLatencyAndPerFrameAutoGainScale() {
         val buffer = jp.nuits.muse.wakeword.PreRollFrameBuffer()
         buffer.startCapture(includePreRoll = false)
         var hwLatency = 120L
-        var liveGainScale = 4.13
         val input = CallInput(
             buffer = buffer,
             deviceLatencyMs = { hwLatency },
-            gainScale = { liveGainScale },
             active = { true },
         )
         assertEquals(120L, input.inputLatencyMs)
-        assertEquals(4.13, input.autoGainScale, 0.0)
-        liveGainScale = 0.5
         assertEquals(1.0, input.autoGainScale, 0.0)
-        // Two 40ms frames (3840 bytes) in backlog add 80ms while queued.
-        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 10L)
-        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 50L)
+        // Two 40ms ambient frames queued at ~4.06x gain, followed by a sudden loud frame at 1.0x gain:
+        // polling must replay each frame's own capture-time autoGainScale rather than the latest live gain.
+        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 10L, autoGainScale = 4.066)
+        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 50L, autoGainScale = 4.064)
+        buffer.pushFrame(ByteArray(1920), nowElapsedMs = 90L, autoGainScale = 1.0)
+        assertEquals(240L, input.inputLatencyMs)
+        runBlocking { input.nextFrame() }
+        assertEquals(4.066, input.autoGainScale, 0.0)
         assertEquals(200L, input.inputLatencyMs)
         runBlocking { input.nextFrame() }
+        assertEquals(4.064, input.autoGainScale, 0.0)
         assertEquals(160L, input.inputLatencyMs)
+        runBlocking { input.nextFrame() }
+        assertEquals(1.0, input.autoGainScale, 0.0)
         hwLatency = 9_999L
         assertEquals(2_000L, input.inputLatencyMs)
     }
