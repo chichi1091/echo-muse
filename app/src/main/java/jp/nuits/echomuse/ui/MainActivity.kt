@@ -275,6 +275,7 @@ class MainActivity : Activity() {
     private lateinit var dateTextView: TextView
     private lateinit var pinnedNoticeView: TextView
     private lateinit var standbyNightBtn: TextView
+    private lateinit var tmFriendsNightBtn: TextView
     private lateinit var standbyPrimaryCard: FrameLayout
     private lateinit var standbyAvatarImage: ImageView
     private lateinit var standbyAvatarVideo: TextureView
@@ -748,16 +749,18 @@ class MainActivity : Activity() {
             setOnClickListener { container.visibility = View.GONE }
         }
         place(back, 796, 414, 140, 52)
-        val talkFromTm = label("タップして話す", 21, true).apply {
-            setTextColor(ink)
-            background = roundedBg(0xE6FFFFFF.toInt(), 30f)
-            contentDescription = "Echo Museと話す"
-            setOnClickListener {
-                container.visibility = View.GONE
-                EchoMuseRuntime.startVoiceCall()
-            }
+        tmFriendsNightBtn = roundButton(R.drawable.ic_moon, getString(R.string.cd_night_mode)) { EchoMuseRuntime.toggleNightDim() }.apply {
+            background = roundedBg(0xCC253555.toInt(), 27f, 0x66FFFFFF, 1)
         }
-        place(talkFromTm, 188, 414, 190, 52)
+        place(tmFriendsNightBtn, 730, 413, 54, 54)
+        val talkFromTm = roundButton(R.drawable.ic_mic, "Echo Museと話す") {
+            container.visibility = View.GONE
+            EchoMuseRuntime.startVoiceCall()
+        }.apply {
+            background = roundedBg(mint, 27f)
+            icon(R.drawable.ic_mic, 26, ink)
+        }
+        place(talkFromTm, 188, 413, 54, 54)
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -1417,10 +1420,12 @@ class MainActivity : Activity() {
             micState.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 25,
                 if (muted) 0xFFFF949A.toInt() else mint)
         }
-        if (standbyNightBtn.tag != st.nightDimEnabled) {
-            standbyNightBtn.tag = st.nightDimEnabled
-            standbyNightBtn.icon(if (st.nightDimEnabled) R.drawable.ic_sun else R.drawable.ic_moon, 26)
-            standbyNightBtn.contentDescription = if (st.nightDimEnabled) getString(R.string.cd_normal_brightness) else getString(R.string.cd_night_mode)
+        for (button in listOf(standbyNightBtn, tmFriendsNightBtn)) {
+            if (button.tag != st.nightDimEnabled) {
+                button.tag = st.nightDimEnabled
+                button.icon(if (st.nightDimEnabled) R.drawable.ic_sun else R.drawable.ic_moon, 26)
+                button.contentDescription = if (st.nightDimEnabled) getString(R.string.cd_normal_brightness) else getString(R.string.cd_night_mode)
+            }
         }
         pinnedNoticeView.text = st.pinnedNotice.ifEmpty { if (!st.linkConnected) st.linkStatusText else "" }
         val hasAvatar = st.errorSeverity == ErrorSeverity.NONE && st.avatarAssets.hasAnyMedia
