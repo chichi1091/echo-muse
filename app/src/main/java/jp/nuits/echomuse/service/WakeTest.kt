@@ -25,59 +25,11 @@ data class WakeTest(
 internal enum class SettleStep {
     /** Not fed: the frame may contain the tap that started the test. */
     SETTLING,
-    /** First clean frame: clear the detector, then feed it. */
-    PREPARE,
     /** Room sound that readies the detector; its scores are dropped. */
     PREPARING,
-    /** Last preparing frame: the three seconds start with the next one. */
+    /** Last preparing frame: reset the score window so the three seconds start with the next frame. */
     PREPARED,
-    /** Only what was said while preparing can score here: feed it, but count it as silence. */
-    LEFTOVER,
-    /** First frame that may be a new voice after [LEFTOVER]: clear the scores, then measure. */
-    READY_AFTER_LEFTOVER,
     READY,
-}
-
-internal enum class WakeTestTouchOutcome {
-    PASS_THROUGH,
-    CONSUME_CANCEL,
-}
-
-internal fun handleWakeTestButtonTouch(
-    actionMasked: Int,
-    isEnabled: Boolean,
-    isPressed: Boolean,
-    x: Float,
-    y: Float,
-    width: Int,
-    height: Int,
-    setInputHold: (Boolean) -> Unit,
-    clearPressed: () -> Unit,
-    scheduleReleaseHold: () -> Unit,
-): WakeTestTouchOutcome = when (actionMasked) {
-    0 -> { // MotionEvent.ACTION_DOWN
-        if (isEnabled) setInputHold(true)
-        WakeTestTouchOutcome.PASS_THROUGH
-    }
-    3 -> { // MotionEvent.ACTION_CANCEL
-        setInputHold(false)
-        WakeTestTouchOutcome.PASS_THROUGH
-    }
-    1 -> { // MotionEvent.ACTION_UP
-        val inside = isEnabled && isPressed &&
-            width > 0 && height > 0 &&
-            x >= 0f && x < width.toFloat() &&
-            y >= 0f && y < height.toFloat()
-        if (!inside) {
-            setInputHold(false)
-            clearPressed()
-            WakeTestTouchOutcome.CONSUME_CANCEL
-        } else {
-            scheduleReleaseHold()
-            WakeTestTouchOutcome.PASS_THROUGH
-        }
-    }
-    else -> WakeTestTouchOutcome.PASS_THROUGH
 }
 
 /** Audio-thread only. Keep one maximum per 40 ms frame, never the microphone PCM. */
@@ -90,50 +42,23 @@ internal class WakeMeasurement(val request: WakeTest) {
          * calls that standby hears; without this the test would understate the threshold.
          */
         const val PREPARE_FRAMES = 15
-        /**
-         * The detector remembers a voice for over a second. After the prompt, until something is
-         * at least this loud compared with the preparation, a score can only come from a voice
-         * that was already over, so it is not part of the test.
-         */
-        const val VOICE_RATIO = 0.5
-        /** A voice lasts at least this many preparing frames; the click of the button does not. */
-        const val VOICE_FRAMES = 4
         const val FRAME_MS = RealtimeVoiceCall.FRAME_MS
     }
 
     private val means = mutableListOf<Float>()
     private var detected = false
     private var preparedFrames = 0
-    private val prepareRms = mutableListOf<Double>()
-    private var leftover = false
-    private var voiceMayHaveStarted = false
 
     /**
      * [captureEndElapsedMs] is when the frame was recorded, not when it was read, so a late
      * reader cannot mistake the tap for new audio. Null (unknown) keeps settling.
-     * [rms] is the frame's level before automatic gain.
      */
-    fun step(captureEndElapsedMs: Long?, rms: Double, frameDurationMs: Long = FRAME_MS): SettleStep {
+    fun step(captureEndElapsedMs: Long?, frameDurationMs: Long = FRAME_MS): SettleStep {
         if (preparedFrames == 0 && (captureEndElapsedMs == null ||
                 captureEndElapsedMs - frameDurationMs < request.startedAtElapsedMs + TAP_SETTLE_MS)
         ) return SettleStep.SETTLING
-        if (preparedFrames == PREPARE_FRAMES) {
-            if (voiceMayHaveStarted) return SettleStep.READY
-            voiceMayHaveStarted = rms >= prepareRms.sortedDescending()[VOICE_FRAMES - 1] * VOICE_RATIO
-            val hadLeftover = leftover
-            leftover = !voiceMayHaveStarted
-            return when {
-                leftover -> SettleStep.LEFTOVER
-                hadLeftover -> SettleStep.READY_AFTER_LEFTOVER
-                else -> SettleStep.READY
-            }
-        }
-        prepareRms += rms
-        return when (++preparedFrames) {
-            1 -> SettleStep.PREPARE
-            PREPARE_FRAMES -> SettleStep.PREPARED
-            else -> SettleStep.PREPARING
-        }
+        if (preparedFrames == PREPARE_FRAMES) return SettleStep.READY
+        return if (++preparedFrames == PREPARE_FRAMES) SettleStep.PREPARED else SettleStep.PREPARING
     }
 
     fun append(mean: Float, woke: Boolean): Boolean {
@@ -143,7 +68,7 @@ internal class WakeMeasurement(val request: WakeTest) {
     }
 
     fun result(peakScore: Float) = request.copy(
-        running = false, detected = detected, peakScore = if (leftover) 0f else peakScore,
+        running = false, detected = detected, peakScore = peakScore,
         peakMean = means.max(), means = means.toList(),
     )
 }
@@ -153,5 +78,5 @@ internal fun EchoMuseUiState.markWakeTestReady(request: WakeTest): EchoMuseUiSta
 
 internal fun EchoMuseUiState.finishWakeTest(request: WakeTest, result: WakeTest): EchoMuseUiState =
     if (wakeTuning && wakeTest === request) {
-        copy(wakeTest = result, wakeTestSettling = false, wakeTestInputHeld = false)
+        copy(wakeTest = result, wakeTestSettling = false)
     } else this

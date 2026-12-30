@@ -53,11 +53,10 @@ class WakeMeasurementTest {
 
     @Test fun preparationFollowsTheTapAndPrecedesTheThreeSeconds() {
         val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L))
-        assertEquals(SettleStep.SETTLING, test.step(1_239L, 12.0)) // Starts 1 ms before the tap has settled.
-        assertEquals(SettleStep.PREPARE, test.step(1_240L, 12.0))
-        repeat(WakeMeasurement.PREPARE_FRAMES - 2) { assertEquals(SettleStep.PREPARING, test.step(null, 12.0)) }
-        assertEquals(SettleStep.PREPARED, test.step(null, 12.0))
-        assertEquals(SettleStep.READY, test.step(null, 12.0))
+        assertEquals(SettleStep.SETTLING, test.step(1_239L)) // Starts 1 ms before the tap has settled.
+        repeat(WakeMeasurement.PREPARE_FRAMES - 1) { assertEquals(SettleStep.PREPARING, test.step(1_240L)) }
+        assertEquals(SettleStep.PREPARED, test.step(null))
+        assertEquals(SettleStep.READY, test.step(null))
     }
 
     @Test fun thresholdRangeSupportsUpToPointFiveZeroAndClampsOutOfRangeInputs() {
@@ -93,8 +92,6 @@ class WakeMeasurementTest {
             completed = stepWakeTestFrame(
                 test = test,
                 captureEndElapsedMs = 1_000L + frame * 40L,
-                rms = 12.0,
-                resetDetector = { calls += "cold@$frame:$it" },
                 resetWindow = { calls += "window@$frame:$it" },
                 onPrepared = { calls += "speak@$frame" },
                 // A call heard while preparing must not count; the one at frame 40 must.
@@ -102,101 +99,28 @@ class WakeMeasurementTest {
                 takePeakScore = { 0.48f },
             )
         }
-        assertEquals(listOf("cold@0:0.22", "window@${prepared - 1}:0.22", "speak@${prepared - 1}"), calls)
+        assertEquals(listOf("window@${prepared - 1}:0.22", "speak@${prepared - 1}"), calls)
         assertTrue(completed!!.detected)
         assertEquals(75, completed.means.size)
         assertEquals(0.25f, completed.peakMean, 0f)
         assertEquals(0.48f, completed.peakScore, 0f)
     }
 
-    @Test fun aVoiceThatEndedBeforeThePromptIsNotPartOfTheTest() {
-        val prepared = WakeMeasurement.PREPARE_FRAMES
-        /** The detector scores 0.3 and fires at [hits]. Returns the result, the window resets and the prompt frame. */
-        fun run(hits: Set<Int>, level: (Int) -> Double): Triple<WakeTest, List<Int>, Int> {
-            val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT))
-            val resets = mutableListOf<Int>()
-            var prompt = -1
-            var peak = 0f
-            for (frame in 0 until prepared + 75) {
-                val done = stepWakeTestFrame(
-                    test = test,
-                    captureEndElapsedMs = 1_000L + frame * 40L,
-                    rms = level(frame),
-                    resetDetector = {},
-                    resetWindow = { resets += frame; peak = 0f },
-                    onPrepared = { prompt = frame },
-                    feedAndMeasure = {
-                        val hit = frame in hits
-                        if (hit) peak = 0.6f
-                        hit to if (hit) 0.3f else 0f
-                    },
-                    takePeakScore = { peak },
-                )
-                if (done != null) return Triple(done, resets, prompt)
-            }
-            error("The test never finished")
-        }
-        // "Hey Muse" ended just before the prompt and fires just after it, into a quiet room.
-        val early = run(setOf(prepared + 3)) { if (it < prepared) 200.0 else 24.0 }
-        assertFalse(early.first.detected)
-        assertEquals(0f, early.first.peakMean, 0f)
-        assertEquals(0f, early.first.peakScore, 0f)
-        assertEquals(75, early.first.means.size)
-        assertEquals(prepared - 1, early.third)
-        // Said again after the prompt: that one counts, from a clean window.
-        val again = run(setOf(prepared + 3, prepared + 40)) { if (it < prepared || it in prepared + 25..prepared + 40) 200.0 else 24.0 }
-        assertTrue(again.first.detected)
-        assertEquals(1, again.first.means.count { it > 0f })
-        assertEquals(listOf(prepared - 1, prepared + 25), again.second)
-        // Nothing was said early. An unsteady room neither delays the prompt nor hides the call.
-        val normal = run(setOf(prepared + 20)) { if (it >= prepared + 5) 90.0 else if (it % 4 == 0) 60.0 else 20.0 }
-        assertTrue(normal.first.detected)
-        assertEquals(prepared - 1, normal.third)
-        // The click of the button is louder than a distant call, but too short to be a voice.
-        val distant = run(setOf(prepared + 20)) { if (it in 2..4) 400.0 else if (it in prepared + 5..prepared + 20) 60.0 else 20.0 }
-        assertTrue(distant.first.detected)
-        assertEquals(listOf(prepared - 1), distant.second)
-    }
-
-    @Test fun touchDownHoldPausesDetectorWithoutColdResetAndReleasesOnCancelOrTestStart() {
-        // Normal standby / tuning idle feeds detector; touch-down hold pauses feeding during tuning idle only.
-        assertTrue(shouldFeedWakeDetector(willFeed = true, wakeTuning = false, hasRunningTest = false, wakeTestInputHeld = true))
-        assertTrue(shouldFeedWakeDetector(willFeed = true, wakeTuning = true, hasRunningTest = false, wakeTestInputHeld = false))
-        assertFalse(shouldFeedWakeDetector(willFeed = true, wakeTuning = true, hasRunningTest = false, wakeTestInputHeld = true))
-        assertTrue(shouldFeedWakeDetector(willFeed = true, wakeTuning = true, hasRunningTest = true, wakeTestInputHeld = true))
-        assertFalse(shouldFeedWakeDetector(willFeed = false, wakeTuning = true, hasRunningTest = false, wakeTestInputHeld = false))
-
+    @Test fun wakeTestTransitionsFromSettlingToReady() {
         val ready = EchoMuseUiState(isPaired = true, hasSdkToken = true)
         EchoMuseRuntime.attachStoreForTest(null, initialState = ready)
         try {
-            // Outside tuning, hold is ignored.
-            EchoMuseRuntime.setWakeTestInputHold(true)
-            assertFalse(EchoMuseRuntime.state.value.wakeTestInputHeld)
-
             assertTrue(EchoMuseRuntime.beginWakeTuning())
-            EchoMuseRuntime.setWakeTestInputHold(true)
-            assertTrue(EchoMuseRuntime.state.value.wakeTestInputHeld)
             assertFalse(EchoMuseRuntime.state.value.wakeTestSettling)
-
-            // Cancelling the press returns cleanly to normal warm tuning.
-            EchoMuseRuntime.setWakeTestInputHold(false)
-            assertFalse(EchoMuseRuntime.state.value.wakeTestInputHeld)
-
-            // Pressing then clicking transitions atomically from hold -> settling=true.
-            EchoMuseRuntime.setWakeTestInputHold(true)
-            assertTrue(EchoMuseRuntime.state.value.wakeTestInputHeld)
             EchoMuseRuntime.startWakeTest(WakeTest.DEFAULT)
             val started = EchoMuseRuntime.state.value
             val req = requireNotNull(started.wakeTest)
             assertTrue(req.running)
-            assertFalse(started.wakeTestInputHeld)
             assertTrue(started.wakeTestSettling)
 
-            // Once the detector is prepared, markWakeTestReady clears settling without replacing WakeTest identity.
             val readyToSpeak = started.markWakeTestReady(req)
             assertSame(req, readyToSpeak.wakeTest)
             assertFalse(readyToSpeak.wakeTestSettling)
-            // Stale requests are ignored.
             assertSame(started, started.markWakeTestReady(req.copy()))
         } finally {
             EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
@@ -250,11 +174,9 @@ class WakeMeasurementTest {
     }
 
     @Test fun framesRecordedDuringTheTapNeverReachTheDetectorHoweverLateTheyAreRead() {
-        // Click at 1,000 ms. The frame recorded over 940..980 stays out no matter when it is read:
-        // the step has no read time to be misled by.
         val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L))
-        assertEquals(SettleStep.SETTLING, test.step(980L, 12.0))
-        assertEquals(SettleStep.SETTLING, test.step(null, 12.0)) // Backlog without a timestamp.
+        assertEquals(SettleStep.SETTLING, test.step(980L))
+        assertEquals(SettleStep.SETTLING, test.step(null)) // Backlog without a timestamp.
         for (backlogMs in listOf(0L, 20L, 80L, 160L, 200L, 240L, 280L, 320L)) {
             val request = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L)
             val measurement = WakeMeasurement(request)
@@ -265,8 +187,6 @@ class WakeMeasurementTest {
                 completed = stepWakeTestFrame(
                     test = measurement,
                     captureEndElapsedMs = end,
-                    rms = 12.0,
-                    resetDetector = {},
                     resetWindow = {},
                     feedAndMeasure = { fed += end - 40L; false to 0.05f },
                     takePeakScore = { 0.05f },
@@ -276,73 +196,7 @@ class WakeMeasurementTest {
             assertNotNull("backlog=$backlogMs", completed)
             assertEquals("backlog=$backlogMs", WakeMeasurement.PREPARE_FRAMES + 75, fed.size)
             assertTrue("backlog=$backlogMs", fed.first() >= 1_200L)
-            // Tap, preparation and measurement end well inside the 8 s limit of startWakeTest.
             assertTrue("backlog=$backlogMs", end - 40L <= 1_000L + 4_000L)
         }
-    }
-
-    @Test fun wakeTestButtonTouchCancelsOutsideReleaseWithinTouchSlopWithoutBreakingNormalClicks() {
-        var held = false
-        var pressed = true
-        var scheduledRelease = 0
-
-        // 1. Touch down inside enabled button holds detector input.
-        assertEquals(
-            WakeTestTouchOutcome.PASS_THROUGH,
-            handleWakeTestButtonTouch(
-                actionMasked = 0, isEnabled = true, isPressed = false, x = 20f, y = 20f, width = 100, height = 50,
-                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
-            ),
-        )
-        assertTrue(held)
-
-        // 2. Release 1 px outside left edge while View.isPressed is still true (inside Android touchSlop):
-        // must release hold, clear pressed, and CONSUME the event so Android does not fire performClick().
-        pressed = true
-        assertEquals(
-            WakeTestTouchOutcome.CONSUME_CANCEL,
-            handleWakeTestButtonTouch(
-                actionMasked = 1, isEnabled = true, isPressed = true, x = -1f, y = 20f, width = 100, height = 50,
-                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
-            ),
-        )
-        assertFalse(held)
-        assertFalse(pressed)
-        assertEquals(0, scheduledRelease)
-
-        // 3. Release far outside bounds -> also consumes and releases hold.
-        held = true; pressed = false
-        assertEquals(
-            WakeTestTouchOutcome.CONSUME_CANCEL,
-            handleWakeTestButtonTouch(
-                actionMasked = 1, isEnabled = true, isPressed = false, x = -120f, y = 200f, width = 100, height = 50,
-                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
-            ),
-        )
-        assertFalse(held)
-
-        // 4. ACTION_CANCEL -> releases hold and passes through to View.
-        held = true
-        assertEquals(
-            WakeTestTouchOutcome.PASS_THROUGH,
-            handleWakeTestButtonTouch(
-                actionMasked = 3, isEnabled = true, isPressed = true, x = 10f, y = 10f, width = 100, height = 50,
-                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
-            ),
-        )
-        assertFalse(held)
-
-        // 5. Normal release inside bounds -> passes through so OnClickListener runs, scheduling hold release.
-        held = true; pressed = true
-        assertEquals(
-            WakeTestTouchOutcome.PASS_THROUGH,
-            handleWakeTestButtonTouch(
-                actionMasked = 1, isEnabled = true, isPressed = true, x = 50f, y = 25f, width = 100, height = 50,
-                setInputHold = { held = it }, clearPressed = { pressed = false }, scheduleReleaseHold = { scheduledRelease++ },
-            ),
-        )
-        assertTrue(held)
-        assertTrue(pressed)
-        assertEquals(1, scheduledRelease)
     }
 }

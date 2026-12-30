@@ -58,67 +58,29 @@ internal fun wakeDetectorResetAction(
     !wasFeeding -> WakeResetAction.COLD
     wasTuning && !isTuning -> WakeResetAction.COLD
     previousRequest !== currentRequest && currentRequest != null -> WakeResetAction.COLD
-    detectorGeneration != currentGeneration || previousRequest !== currentRequest -> WakeResetAction.WARM_WINDOW
+    detectorGeneration != currentGeneration -> WakeResetAction.WARM_WINDOW
     else -> WakeResetAction.NONE
 }
-
-internal fun shouldResetWakeDetector(
-    wasFeeding: Boolean,
-    willFeed: Boolean,
-    detectorGeneration: Long,
-    currentGeneration: Long,
-    previousRequest: WakeTest?,
-    currentRequest: WakeTest?,
-    wasTuning: Boolean = false,
-    isTuning: Boolean = false,
-): Boolean = wakeDetectorResetAction(
-    wasFeeding = wasFeeding,
-    willFeed = willFeed,
-    detectorGeneration = detectorGeneration,
-    currentGeneration = currentGeneration,
-    previousRequest = previousRequest,
-    currentRequest = currentRequest,
-    wasTuning = wasTuning,
-    isTuning = isTuning,
-) != WakeResetAction.NONE
-
-internal fun shouldFeedWakeDetector(
-    willFeed: Boolean,
-    wakeTuning: Boolean,
-    hasRunningTest: Boolean,
-    wakeTestInputHeld: Boolean,
-): Boolean = willFeed && !(wakeTuning && !hasRunningTest && wakeTestInputHeld)
 
 internal fun stepWakeTestFrame(
     test: WakeMeasurement,
     captureEndElapsedMs: Long?,
-    rms: Double,
     frameDurationMs: Long = WakeMeasurement.FRAME_MS,
-    resetDetector: (Float) -> Unit,
     resetWindow: (Float) -> Unit,
     onPrepared: () -> Unit = {},
     feedAndMeasure: () -> Pair<Boolean, Float>,
     takePeakScore: () -> Float,
 ): WakeTest? {
     val threshold = test.request.threshold / 100f
-    when (val step = test.step(captureEndElapsedMs, rms, frameDurationMs)) {
+    when (test.step(captureEndElapsedMs, frameDurationMs)) {
         SettleStep.SETTLING -> Unit
-        SettleStep.PREPARE -> {
-            resetDetector(threshold)
-            feedAndMeasure()
-        }
         SettleStep.PREPARING -> feedAndMeasure()
         SettleStep.PREPARED -> {
             feedAndMeasure()
             resetWindow(threshold)
             onPrepared()
         }
-        SettleStep.LEFTOVER -> {
-            feedAndMeasure()
-            if (test.append(0f, false)) return test.result(takePeakScore())
-        }
-        SettleStep.READY, SettleStep.READY_AFTER_LEFTOVER -> {
-            if (step == SettleStep.READY_AFTER_LEFTOVER) resetWindow(threshold)
+        SettleStep.READY -> {
             val (hit, peakWindowMean) = feedAndMeasure()
             if (test.append(peakWindowMean, hit)) return test.result(takePeakScore())
         }
@@ -223,7 +185,7 @@ internal class AudioCaptureLoop(
                             curState.effectiveStage == ScreenStage.STANDBY &&
                             !hwMuted
                         val shouldDetect = !curState.wakeTuning && canMonitorAudio
-                        val willFeed = canMonitorAudio || request != null
+                        val willFeed = shouldDetect || request != null
                         when (
                             wakeDetectorResetAction(
                                 wasFeeding = wasFeedingDetector,
@@ -254,21 +216,13 @@ internal class AudioCaptureLoop(
                         wasTuning = curState.wakeTuning
 
                         var woke = false
-                        val feedNow = shouldFeedWakeDetector(
-                            willFeed = willFeed,
-                            wakeTuning = curState.wakeTuning,
-                            hasRunningTest = request != null,
-                            wakeTestInputHeld = curState.wakeTestInputHeld,
-                        )
-                        if (feedNow) {
+                        if (willFeed) {
                             val test = measurement
                             if (test != null) {
                                 val completed = stepWakeTestFrame(
                                     test = test,
                                     captureEndElapsedMs = captureEndElapsed,
-                                    rms = RealtimeVoiceCall.pcmRms(pcmBytes) / captured.autoGainScale.coerceAtLeast(1.0),
                                     frameDurationMs = frameDurationMs,
-                                    resetDetector = detector::resetWithThreshold,
                                     resetWindow = detector::resetWindow,
                                     onPrepared = { _state.update { it.markWakeTestReady(test.request) } },
                                     feedAndMeasure = {
@@ -325,7 +279,6 @@ internal class AudioCaptureLoop(
                         val test = state.wakeTest
                         state.copy(
                             wakeListeningActive = false,
-                            wakeTestInputHeld = false,
                             wakeTestSettling = false,
                             wakeTest = if (test?.running == true) test.copy(running = false, failed = true) else test,
                         )

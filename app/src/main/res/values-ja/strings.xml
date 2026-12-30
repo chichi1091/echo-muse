@@ -118,6 +118,7 @@
     <string name="tune_save">保存</string>
     <string name="tune_ready">声で試してみましょう</string>
     <string name="tune_preparing">準備中…</string>
+    <string name="tune_preparing_hint">準備中は話さずにお待ちください。</string>
     <string name="tune_speak">「Hey Muse」と発声</string>
     <string name="tune_hit">検知しました</string>
     <string name="tune_miss">検知できませんでした</string>

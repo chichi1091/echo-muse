@@ -506,7 +506,6 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     wakeWordEnabled = enabled,
                     wakeTuning = false,
                     wakeTest = null,
-                    wakeTestInputHeld = false,
                     wakeTestSettling = false,
                 ).clearEndWarning()
             }
@@ -527,22 +526,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             it.copy(
                 wakeTuning = true,
                 wakeTest = null,
-                wakeTestInputHeld = false,
                 wakeTestSettling = false,
                 wakeListeningActive = false,
             )
         }
         wakeCalls.reset()
         true
-    }
-
-    fun setWakeTestInputHold(held: Boolean) {
-        synchronized(callLock) {
-            _state.update { st ->
-                val activeHold = held && st.wakeTuning && st.wakeTest?.running != true
-                if (st.wakeTestInputHeld == activeHold) st else st.copy(wakeTestInputHeld = activeHold)
-            }
-        }
     }
 
     fun startWakeTest(threshold: Int) {
@@ -553,7 +542,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         synchronized(callLock) {
             if (!_state.value.wakeTuning || _state.value.wakeTest?.running == true) return
             _state.update {
-                it.copy(wakeTest = request, wakeTestInputHeld = false, wakeTestSettling = true)
+                it.copy(wakeTest = request, wakeTestSettling = true)
             }
         }
         // A stalled or unavailable microphone must not leave the screen waiting forever.
@@ -575,7 +564,6 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 it.copy(
                     wakeTuning = false,
                     wakeTest = null,
-                    wakeTestInputHeld = false,
                     wakeTestSettling = false,
                     wakeThreshold = clamped ?: it.wakeThreshold,
                 )

@@ -1,7 +1,6 @@
 package jp.nuits.echomuse.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
 import jp.nuits.echomuse.R
 import android.app.Activity
 import android.app.AlertDialog
@@ -996,27 +995,7 @@ class MainActivity : Activity() {
         private val current = label("", 26, true)
         private val note = caption()
         private val save = button(getString(R.string.tune_save)) { EchoMuseRuntime.endWakeTuning(draft) }
-        @SuppressLint("ClickableViewAccessibility")
-        private val test = button("") { EchoMuseRuntime.startWakeTest(draft) }.apply {
-            setOnTouchListener { v, event ->
-                val outcome = jp.nuits.echomuse.service.handleWakeTestButtonTouch(
-                    actionMasked = event.actionMasked,
-                    isEnabled = v.isEnabled,
-                    isPressed = v.isPressed,
-                    x = event.x,
-                    y = event.y,
-                    width = v.width,
-                    height = v.height,
-                    setInputHold = EchoMuseRuntime::setWakeTestInputHold,
-                    clearPressed = { v.isPressed = false },
-                    scheduleReleaseHold = {
-                        // Keep detector input paused until View's posted PerformClick transitions into WakeTest.
-                        v.post { v.post { EchoMuseRuntime.setWakeTestInputHold(false) } }
-                    },
-                )
-                outcome == jp.nuits.echomuse.service.WakeTestTouchOutcome.CONSUME_CANCEL
-            }
-        }
+        private val test = button("") { EchoMuseRuntime.startWakeTest(draft) }
         private val choices = presets.mapValues { (cutoff, title) ->
             button(getString(title)) { changeTo(cutoff) }
         }
@@ -1128,6 +1107,7 @@ class MainActivity : Activity() {
                 else -> R.drawable.ic_mic
             }, 32, color)
             hint.setText(when {
+                settling -> R.string.tune_preparing_hint
                 failed -> R.string.tune_failed_hint
                 changed -> R.string.tune_changed
                 else -> R.string.tune_hint
