@@ -12,7 +12,7 @@
   #sceneWrap { position: absolute; inset: 0; display: grid; place-items: center; }
   #scene { object-fit: contain; animation: breathe 2.4s ease-in-out infinite; transform-origin: 50% 72%; }
   @keyframes breathe { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.004); } }
-  .card { position: absolute; color: #fff; background: rgba(9,18,42,.46); border: 1px solid rgba(255,255,255,.28); border-radius: 22px; padding: 12px 18px; backdrop-filter: blur(6px); text-shadow: 0 2px 8px rgba(0,0,0,.45); }
+  .card { position: absolute; color: #fff; background: rgba(9,18,42,.62); border: 1px solid rgba(255,255,255,.28); border-radius: 22px; padding: 12px 18px; text-shadow: 0 2px 8px rgba(0,0,0,.45); }
   #clockCard { left: 24px; top: 20px; min-width: 210px; }
   #clock { font-size: 58px; line-height: 1; font-weight: 300; letter-spacing: -2px; }
   #date { margin-top: 6px; font-size: 19px; }
@@ -23,7 +23,8 @@
   @keyframes rise { 0% { transform: translateY(24px) rotate(-8deg); opacity: 0; } 18% { opacity: .95; } 100% { transform: translateY(-150px) rotate(12deg); opacity: 0; } }
   #bubble { position: absolute; left: 142px; bottom: 118px; max-width: 280px; padding: 10px 16px; border-radius: 20px; background: rgba(255,255,255,.94); color: #24304d; font-size: 20px; font-weight: 700; opacity: 0; transform: translateY(8px); transition: .25s; pointer-events: none; }
   #bubble.show { opacity: 1; transform: translateY(0); }
-  body.night #clockCard, body.night #weather { background: rgba(5,10,30,.52); }
+  body.night #clockCard, body.night #weather { background: rgba(5,10,30,.66); }
+  body.calm #scene, body.calm #kohaku { animation-play-state: paused; }
 </style>
 </head>
 <body>
@@ -42,6 +43,7 @@ const weather = document.getElementById('weather');
 const bubble = document.getElementById('bubble');
 const kohaku = document.getElementById('kohaku');
 let bubbleTimer;
+let calm = false;
 
 function updateSceneAndClock() {
   const now = new Date();
@@ -105,12 +107,17 @@ function encore() {
   bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2400);
 }
 
+window.setCalm = (on) => {
+  calm = !!on;
+  document.body.classList.toggle('calm', calm);
+};
+
 document.body.addEventListener('click', encore);
 updateSceneAndClock();
 updateWeather();
 setInterval(updateSceneAndClock, 1000);
 setInterval(updateWeather, 60 * 60 * 1000);
-setInterval(() => addNote(38 + Math.random() * 28), 1800);
+setInterval(() => { if (!calm) addNote(38 + Math.random() * 28); }, 1800);
 </script>
 </body>
 </html>

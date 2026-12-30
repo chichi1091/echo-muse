@@ -51,6 +51,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.TextView
 import android.widget.Toast
 import jp.nuits.echomuse.service.ChatAction
@@ -297,6 +298,8 @@ class MainActivity : Activity() {
 
     private var loadedStillKey: String? = null
     private var loadedStillBitmap: Bitmap? = null
+    private var tmFriendsWebView: WebView? = null
+    private var tmFriendsCalmSent: Boolean? = null
     private lateinit var callAvatarVideo: TextureView
     private var clipPlayer: MediaPlayer? = null
     private var clipTarget: TextureView? = null
@@ -745,8 +748,14 @@ class MainActivity : Activity() {
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
             setBackgroundColor(0xFF10172E.toInt())
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    setTmFriendsCalm(EchoMuseRuntime.state.value.nightDimEnabled, force = true)
+                }
+            }
             loadUrl("file:///android_asset/tm-tama-friends/index.html")
         }
+        tmFriendsWebView = webView
         addView(webView, MATCH_PARENT, MATCH_PARENT)
         val back = label("← 戻る", 22, true).apply {
             setTextColor(ink)
@@ -1451,6 +1460,7 @@ class MainActivity : Activity() {
             tmFriendsNotice.text = tmNotice
             tmFriendsNotice.visibility = if (tmNotice.isEmpty()) View.GONE else View.VISIBLE
         }
+        setTmFriendsCalm(st.nightDimEnabled)
         for (button in listOf(standbyNightBtn, tmFriendsNightBtn)) {
             if (button.tag != st.nightDimEnabled) {
                 button.tag = st.nightDimEnabled
@@ -1468,7 +1478,8 @@ class MainActivity : Activity() {
             } else {
                 standbyAvatarImage.visibility = View.GONE
             }
-            showClip(standbyAvatarVideo, st.avatarAssets.idleClip, st.avatarAssets)
+            // Skip the hidden clip behind the TM friends screen; showClip restarts it when that closes.
+            if (st.showTmFriends) releaseClip() else showClip(standbyAvatarVideo, st.avatarAssets.idleClip, st.avatarAssets)
             standbyPrimaryCard.setOnClickListener {
                 EchoMuseRuntime.startVoiceCall()
             }
@@ -1736,6 +1747,12 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             releaseClip()
         }
+    }
+
+    private fun setTmFriendsCalm(on: Boolean, force: Boolean = false) {
+        if (!force && tmFriendsCalmSent == on) return
+        tmFriendsCalmSent = on
+        tmFriendsWebView?.evaluateJavascript("window.setCalm?.($on)", null)
     }
 
     private fun releaseClip() {
