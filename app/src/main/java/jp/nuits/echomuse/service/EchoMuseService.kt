@@ -325,7 +325,11 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                 val threshold = prefs.getInt("threshold", WakeTest.DEFAULT)
                     .coerceIn(WakeTest.MIN_THRESHOLD, WakeTest.MAX_THRESHOLD)
                 val wakeEnabled = prefs.getBoolean("enabled", true)
-                _state.update { it.copy(wakeThreshold = threshold, wakeWordEnabled = wakeEnabled) }
+                val tmFriends = ctx.getSharedPreferences("display", Context.MODE_PRIVATE)
+                    .getBoolean("tm_friends", false)
+                _state.update {
+                    it.copy(wakeThreshold = threshold, wakeWordEnabled = wakeEnabled, tmFriendsSelected = tmFriends)
+                }
                 val dir = File(ctx.filesDir, "musegadget")
                 storeDir = dir
                 store = GadgetStateStore(dir)
@@ -570,6 +574,12 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
             }
             wakeCalls.reset()
         }
+    }
+
+    fun setTmFriendsSelected(selected: Boolean) {
+        appContext?.getSharedPreferences("display", Context.MODE_PRIVATE)
+            ?.edit()?.putBoolean("tm_friends", selected)?.apply()
+        _state.update { it.copy(tmFriendsSelected = selected) }
     }
 
     fun toggleNightDim() {

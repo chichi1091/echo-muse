@@ -59,6 +59,7 @@ data class EchoMuseUiState(
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
     val nightDimEnabled: Boolean = false,
+    val tmFriendsSelected: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
     val liveVideoActive: Boolean = false,
@@ -90,6 +91,17 @@ data class EchoMuseUiState(
             setupOverrideStep != null -> ScreenStage.SETUP
             !hasSdkToken || !isPaired -> ScreenStage.SETUP
             else -> ScreenStage.STANDBY
+        }
+
+    val showTmFriends: Boolean
+        get() = effectiveStage == ScreenStage.STANDBY && suspendedVmId == null && tmFriendsSelected
+
+    val tmFriendsNotice: String
+        get() = when {
+            pinnedNotice.isNotBlank() -> pinnedNotice
+            errorSeverity != ErrorSeverity.NONE && errorMessage.isNotBlank() -> errorMessage
+            !linkConnected -> linkStatusText
+            else -> ""
         }
 
     val effectiveSetupStep: Int
