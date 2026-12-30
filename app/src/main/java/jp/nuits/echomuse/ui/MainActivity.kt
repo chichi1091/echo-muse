@@ -657,10 +657,15 @@ class MainActivity : Activity() {
                 ellipsize = TextUtils.TruncateAt.END
             }
             addView(chatLabel, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-            micState = label("", 17, true).apply { setPadding(12, 0, 0, 0) }
-            addView(micState)
+            micState = roundButton(R.drawable.ic_mic, getString(R.string.cd_talk_with_muse)) {
+                standbyPrimaryCard.performClick()
+            }.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            addView(micState, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
         }
-        panel.place(brand, 40, 28, 310, 54)
+        panel.place(brand, 40, 28, 302, 54)
         standbyNightBtn = roundButton(R.drawable.ic_moon, getString(R.string.cd_night_mode)) { EchoMuseRuntime.toggleNightDim() }
         panel.place(standbyNightBtn, 356, 28, 54, 54)
         val gear = roundButton(R.drawable.ic_gear, getString(R.string.cd_settings)) {
@@ -1425,11 +1430,14 @@ class MainActivity : Activity() {
         if (micState.tag != muted) {
             micState.tag = muted
             micState.text = if (muted) getString(R.string.standby_mic_off) else ""
-            micState.contentDescription = if (muted) getString(R.string.cd_mic_off) else getString(R.string.cd_mic_on)
+            micState.contentDescription = if (muted) getString(R.string.cd_mic_off)
+                else "${getString(R.string.cd_mic_on)}, ${getString(R.string.cd_talk_with_muse)}"
             micState.setTextColor(0xFFFF949A.toInt())
-            micState.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 25,
+            micState.icon(if (muted) R.drawable.ic_muted else R.drawable.ic_mic, 26,
                 if (muted) 0xFFFF949A.toInt() else mint)
+            if (!muted) micState.compoundDrawablePadding = 0
         }
+        micState.isEnabled = !blocked
         if (tmFriendsMicBtn.tag != muted) {
             tmFriendsMicBtn.tag = muted
             tmFriendsMicBtn.background = roundedBg(if (muted) 0xCC253555.toInt() else mint, 27f)
