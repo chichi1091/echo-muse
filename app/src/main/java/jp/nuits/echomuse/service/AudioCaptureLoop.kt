@@ -91,31 +91,33 @@ internal fun shouldFeedWakeDetector(
 
 internal fun stepWakeTestFrame(
     test: WakeMeasurement,
+    captureEndElapsedMs: Long?,
+    frameDurationMs: Long = WakeMeasurement.FRAME_MS,
     resetDetector: (Float) -> Unit,
-    onSettled: () -> Unit = {},
+    resetWindow: (Float) -> Unit,
+    onPrepared: () -> Unit = {},
     feedAndMeasure: () -> Pair<Boolean, Float>,
     takePeakScore: () -> Float,
-    readElapsedMs: Long = 0L,
-    captureLatencyMs: Long = 0L,
-    frameDurationMs: Long = WakeMeasurement.FRAME_MS,
-    fromBacklog: Boolean = false,
-): WakeTest? = when (test.stepSettleAt(readElapsedMs, captureLatencyMs, frameDurationMs, fromBacklog)) {
-    SettleStep.SETTLING -> null
-    SettleStep.SETTLED_NOW -> {
-        resetDetector(test.request.threshold / 100f)
-        onSettled()
-        null
+): WakeTest? {
+    val threshold = test.request.threshold / 100f
+    when (test.step(captureEndElapsedMs, frameDurationMs)) {
+        SettleStep.SETTLING -> Unit
+        SettleStep.PREPARE -> {
+            resetDetector(threshold)
+            feedAndMeasure()
+        }
+        SettleStep.PREPARING -> feedAndMeasure()
+        SettleStep.PREPARED -> {
+            feedAndMeasure()
+            resetWindow(threshold)
+            onPrepared()
+        }
+        SettleStep.READY -> {
+            val (hit, peakWindowMean) = feedAndMeasure()
+            if (test.append(peakWindowMean, hit)) return test.result(takePeakScore())
+        }
     }
-    SettleStep.READY_NOW -> {
-        resetDetector(test.request.threshold / 100f)
-        onSettled()
-        val (hit, peakWindowMean) = feedAndMeasure()
-        if (test.append(peakWindowMean, hit)) test.result(takePeakScore()) else null
-    }
-    SettleStep.READY -> {
-        val (hit, peakWindowMean) = feedAndMeasure()
-        if (test.append(peakWindowMean, hit)) test.result(takePeakScore()) else null
-    }
+    return null
 }
 
 internal class AudioCaptureLoop(
@@ -125,7 +127,7 @@ internal class AudioCaptureLoop(
     private val wakeCalls: WakeCallGuard,
     private val isCallActive: () -> Boolean,
     private val canListen: () -> Boolean,
-    private val muteCallInput: (Long) -> Boolean = { false },
+    private val muteCallInput: (captureStartElapsedMs: Long, nowElapsedMs: Long) -> Boolean = { _, _ -> false },
     private val onWake: (Long) -> Unit,
     private val onOverflow: () -> Unit,
 ) {
@@ -161,10 +163,8 @@ internal class AudioCaptureLoop(
 
                     while (isActive && _state.value.hasMicPermission) {
                         val generation = wakeCalls.generation
-                        val readStartedElapsed = SystemClock.elapsedRealtime()
                         val captured = record.nextCapturedFrame()
                         val nowElapsed = SystemClock.elapsedRealtime()
-                        val readDurationMs = (nowElapsed - readStartedElapsed).coerceAtLeast(0L)
                         if (loggedCaptureRate != captured.nativeSampleRate) {
                             Log.i("EchoMuse", "Microphone capture rate: ${captured.nativeSampleRate}Hz")
                             loggedCaptureRate = captured.nativeSampleRate
@@ -172,19 +172,20 @@ internal class AudioCaptureLoop(
                         val pcmBytes = captured.pcm24k
                         val frameDurationMs = (pcmBytes.size.toLong() * 1000L / (RealtimeVoiceCall.SAMPLE_RATE * 2L))
                             .coerceAtLeast(1L)
-                        val fromBacklog = captured.captureLatencyMs == 0L && readDurationMs < 15L
+                        val captureEndElapsed = captured.captureEndElapsedMs
+                        val captureStartElapsed = (captureEndElapsed ?: nowElapsed) - frameDurationMs
                         silentSamples = if (pcmBytes.all { it == 0.toByte() }) {
                             (silentSamples + pcmBytes.size / 2).coerceAtMost(muteSamples)
                         } else 0
                         val hwMuted = silentSamples >= muteSamples
-                        val soundSuppressed = muteCallInput(nowElapsed)
+                        val soundSuppressed = muteCallInput(captureStartElapsed, nowElapsed)
 
                         val callActive = isCallActive()
                         if (callActive) {
                             val callFrame = if (soundSuppressed) ByteArray(pcmBytes.size) else pcmBytes
                             val callScale = if (soundSuppressed) 1.0 else captured.autoGainScale
                             try {
-                                preRollBuffer.pushFrame(callFrame, nowElapsed, callScale)
+                                preRollBuffer.pushFrame(callFrame, captureStartElapsed, callScale)
                             } catch (_: WakeWordBacklogException) {
                                 onOverflow()
                                 continue
@@ -228,12 +229,12 @@ internal class AudioCaptureLoop(
                             WakeResetAction.COLD -> {
                                 detector.resetWithThreshold((request?.threshold ?: curState.wakeThreshold) / 100f)
                                 detectorGeneration = generation
-                                measurement = request?.let { WakeMeasurement(it, WakeMeasurement.TAP_SETTLE_FRAMES) }
+                                measurement = request?.let { WakeMeasurement(it) }
                             }
                             WakeResetAction.WARM_WINDOW -> {
                                 detector.resetWindow((request?.threshold ?: curState.wakeThreshold) / 100f)
                                 detectorGeneration = generation
-                                measurement = request?.let { WakeMeasurement(it, WakeMeasurement.TAP_SETTLE_FRAMES) }
+                                measurement = request?.let { WakeMeasurement(it) }
                             }
                             WakeResetAction.NONE -> {
                                 if (!willFeed) measurement = null
@@ -254,8 +255,11 @@ internal class AudioCaptureLoop(
                             if (test != null) {
                                 val completed = stepWakeTestFrame(
                                     test = test,
+                                    captureEndElapsedMs = captureEndElapsed,
+                                    frameDurationMs = frameDurationMs,
                                     resetDetector = detector::resetWithThreshold,
-                                    onSettled = { _state.update { it.markWakeTestReady(test.request) } },
+                                    resetWindow = detector::resetWindow,
+                                    onPrepared = { _state.update { it.markWakeTestReady(test.request) } },
                                     feedAndMeasure = {
                                         val hit = detector.feedPcm(
                                             captured.nativePcm,
@@ -264,10 +268,6 @@ internal class AudioCaptureLoop(
                                         hit to detector.takePeakWindowMean()
                                     },
                                     takePeakScore = detector::takePeakScore,
-                                    readElapsedMs = nowElapsed,
-                                    captureLatencyMs = captured.captureLatencyMs,
-                                    frameDurationMs = frameDurationMs,
-                                    fromBacklog = fromBacklog,
                                 )
                                 if (completed != null) {
                                     _state.update { it.finishWakeTest(test.request, completed) }

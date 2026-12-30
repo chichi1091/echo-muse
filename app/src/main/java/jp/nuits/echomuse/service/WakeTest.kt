@@ -23,9 +23,14 @@ data class WakeTest(
 }
 
 internal enum class SettleStep {
+    /** Not fed: the frame may contain the tap that started the test. */
     SETTLING,
-    SETTLED_NOW,
-    READY_NOW,
+    /** First clean frame: clear the detector, then feed it. */
+    PREPARE,
+    /** Room sound that readies the detector; its scores are dropped. */
+    PREPARING,
+    /** Last preparing frame: the three seconds start with the next one. */
+    PREPARED,
     READY,
 }
 
@@ -72,60 +77,35 @@ internal fun handleWakeTestButtonTouch(
 }
 
 /** Audio-thread only. Keep one maximum per 40 ms frame, never the microphone PCM. */
-internal class WakeMeasurement(
-    val request: WakeTest,
-    private var settleFramesRemaining: Int = 0,
-) {
+internal class WakeMeasurement(val request: WakeTest) {
     companion object {
-        /** 5 * 40 ms = 200 ms post-tap settle window to ignore the finger-tap thud on screen. */
-        const val TAP_SETTLE_FRAMES = 5
+        /** Post-tap settle window to ignore the finger-tap thud on screen. */
         const val TAP_SETTLE_MS = 200L
+        /**
+         * 600 ms of room sound between the cold reset and "say Hey Muse". A cold detector misses
+         * calls that standby hears; without this the test would understate the threshold.
+         */
+        const val PREPARE_FRAMES = 15
         const val FRAME_MS = RealtimeVoiceCall.FRAME_MS
     }
 
     private val means = mutableListOf<Float>()
     private var detected = false
-    private var settled = settleFramesRemaining <= 0 && request.startedAtElapsedMs <= 0L
+    private var preparedFrames = 0
 
-    fun stepSettle(): SettleStep {
-        if (settled) return SettleStep.READY
-        if (settleFramesRemaining <= 0) {
-            settled = true
-            return SettleStep.READY
-        }
-        settleFramesRemaining -= 1
-        return if (settleFramesRemaining == 0) {
-            settled = true
-            SettleStep.SETTLED_NOW
-        } else {
-            SettleStep.SETTLING
-        }
-    }
-
-    fun stepSettleAt(
-        readElapsedMs: Long,
-        captureLatencyMs: Long,
-        frameDurationMs: Long = FRAME_MS,
-        fromBacklog: Boolean = false,
-    ): SettleStep {
-        if (settled) return SettleStep.READY
-        val startedAt = request.startedAtElapsedMs
-        if (startedAt <= 0L) return stepSettle()
-        if (fromBacklog) return SettleStep.SETTLING
-        val latency = captureLatencyMs.coerceIn(0L, RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
-        val frameEndMs = readElapsedMs - latency
-        val frameStartMs = frameEndMs - frameDurationMs
-        val settleUntilMs = startedAt + TAP_SETTLE_MS
-        return when {
-            frameStartMs >= settleUntilMs -> {
-                settled = true
-                SettleStep.READY_NOW
-            }
-            frameEndMs >= settleUntilMs -> {
-                settled = true
-                SettleStep.SETTLED_NOW
-            }
-            else -> SettleStep.SETTLING
+    /**
+     * [captureEndElapsedMs] is when the frame was recorded, not when it was read, so a late
+     * reader cannot mistake the tap for new audio. Null (unknown) keeps settling.
+     */
+    fun step(captureEndElapsedMs: Long?, frameDurationMs: Long = FRAME_MS): SettleStep {
+        if (preparedFrames == 0 && (captureEndElapsedMs == null ||
+                captureEndElapsedMs - frameDurationMs < request.startedAtElapsedMs + TAP_SETTLE_MS)
+        ) return SettleStep.SETTLING
+        if (preparedFrames == PREPARE_FRAMES) return SettleStep.READY
+        return when (++preparedFrames) {
+            1 -> SettleStep.PREPARE
+            PREPARE_FRAMES -> SettleStep.PREPARED
+            else -> SettleStep.PREPARING
         }
     }
 

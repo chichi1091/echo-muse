@@ -51,23 +51,13 @@ class WakeMeasurementTest {
         }
     }
 
-    @Test fun tapSettleWindowSkipsInitialFramesAndClearsBeforeThreeSecondMeasurement() {
-        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT), WakeMeasurement.TAP_SETTLE_FRAMES)
-        repeat(WakeMeasurement.TAP_SETTLE_FRAMES - 1) {
-            assertEquals(SettleStep.SETTLING, test.stepSettle())
-        }
-        assertEquals(SettleStep.SETTLED_NOW, test.stepSettle())
-        repeat(74) {
-            assertEquals(SettleStep.READY, test.stepSettle())
-            assertFalse(test.append(0.05f, false))
-        }
-        assertEquals(SettleStep.READY, test.stepSettle())
-        assertTrue(test.append(0.24f, true))
-        val result = test.result(0.41f)
-        assertTrue(result.detected)
-        assertEquals(75, result.means.size)
-        assertEquals(0.24f, result.peakMean, 0f)
-        assertEquals(0.41f, result.peakScore, 0f)
+    @Test fun preparationFollowsTheTapAndPrecedesTheThreeSeconds() {
+        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L))
+        assertEquals(SettleStep.SETTLING, test.step(1_239L)) // Starts 1 ms before the tap has settled.
+        assertEquals(SettleStep.PREPARE, test.step(1_240L))
+        repeat(WakeMeasurement.PREPARE_FRAMES - 2) { assertEquals(SettleStep.PREPARING, test.step(null)) }
+        assertEquals(SettleStep.PREPARED, test.step(null))
+        assertEquals(SettleStep.READY, test.step(null))
     }
 
     @Test fun thresholdRangeSupportsUpToPointFiveZeroAndClampsOutOfRangeInputs() {
@@ -93,34 +83,25 @@ class WakeMeasurementTest {
         }
     }
 
-    @Test fun tapSettleDoesNotFeedDetectorUntilSettledAndResetsWindowBefore75Frames() {
-        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT), WakeMeasurement.TAP_SETTLE_FRAMES)
-        val fedFrames = mutableListOf<Int>()
-        val resets = mutableListOf<Float>()
-        var settledAt = -1
+    @Test fun preparingScoresAreDroppedAndTheThreeSecondsStartAfterTheWindowReset() {
+        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT))
+        val calls = mutableListOf<String>()
+        val prepared = WakeMeasurement.PREPARE_FRAMES
         var completed: WakeTest? = null
-        for (frame in 0 until 80) {
-            val result = stepWakeTestFrame(
+        for (frame in 0 until prepared + 75) {
+            assertNull(completed)
+            completed = stepWakeTestFrame(
                 test = test,
-                resetDetector = { resets += it },
-                onSettled = { settledAt = frame },
-                feedAndMeasure = {
-                    fedFrames += frame
-                    (frame == 40) to if (frame == 40) 0.25f else 0.04f
-                },
+                captureEndElapsedMs = 1_000L + frame * 40L,
+                resetDetector = { calls += "cold@$frame:$it" },
+                resetWindow = { calls += "window@$frame:$it" },
+                onPrepared = { calls += "speak@$frame" },
+                // A call heard while preparing must not count; the one at frame 40 must.
+                feedAndMeasure = { (frame == 5 || frame == 40) to if (frame == 5) 0.9f else if (frame == 40) 0.25f else 0.04f },
                 takePeakScore = { 0.48f },
             )
-            if (frame < 79) {
-                assertNull(result)
-            } else {
-                completed = result
-            }
         }
-        // Frames 0..4 (200 ms tap-thud settle window) never feed the wake-word detector.
-        assertEquals(4, settledAt)
-        assertEquals((5 until 80).toList(), fedFrames)
-        assertEquals(listOf(0.22f), resets)
-        assertNotNull(completed)
+        assertEquals(listOf("cold@0:0.22", "window@${prepared - 1}:0.22", "speak@${prepared - 1}"), calls)
         assertTrue(completed!!.detected)
         assertEquals(75, completed.means.size)
         assertEquals(0.25f, completed.peakMean, 0f)
@@ -161,7 +142,7 @@ class WakeMeasurementTest {
             assertFalse(started.wakeTestInputHeld)
             assertTrue(started.wakeTestSettling)
 
-            // Once 200 ms settle completes, markWakeTestReady clears settling without replacing WakeTest identity.
+            // Once the detector is prepared, markWakeTestReady clears settling without replacing WakeTest identity.
             val readyToSpeak = started.markWakeTestReady(req)
             assertSame(req, readyToSpeak.wakeTest)
             assertFalse(readyToSpeak.wakeTestSettling)
@@ -209,81 +190,44 @@ class WakeMeasurementTest {
             currentState = jp.nuits.muse.audio.SoundPlayer.State.IDLE
             assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_239L))
             assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_240L))
+            // Audio read after the tail but recorded during the sound is still the sound.
+            assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_250L, captureStartElapsedMs = 910L))
+            assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_550L, captureStartElapsedMs = 1_240L))
         } finally {
             EchoMuseRuntime.soundPlayerFactory = originalFactory
             EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
         }
     }
 
-    @Test fun captureLatencyAwareSettleExcludesDelayedPreClickTapFramesAcrossBacklogs() {
-        // Click confirmed at t = 1_000 ms; finger touched screen at t = 945 ms (-55 ms).
-        // Across backlogs 0..320 ms, no frame whose capture interval starts before 1_200 ms (+200 ms) enters measurement.
-        val clickMs = 1_000L
-        val pressMs = clickMs - 55L
-        val settleDeadlineMs = clickMs + WakeMeasurement.TAP_SETTLE_MS
+    @Test fun framesRecordedDuringTheTapNeverReachTheDetectorHoweverLateTheyAreRead() {
+        // Click at 1,000 ms. The frame recorded over 940..980 stays out no matter when it is read:
+        // the step has no read time to be misled by.
+        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L))
+        assertEquals(SettleStep.SETTLING, test.step(980L))
+        assertEquals(SettleStep.SETTLING, test.step(null)) // Backlog without a timestamp.
         for (backlogMs in listOf(0L, 20L, 80L, 160L, 200L, 240L, 280L, 320L)) {
-            val req = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = clickMs)
-            val test = WakeMeasurement(req, WakeMeasurement.TAP_SETTLE_FRAMES)
-            val measuredCaptureStarts = mutableListOf<Long>()
-            val resets = mutableListOf<Float>()
-            var settledCount = 0
+            val request = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L)
+            val measurement = WakeMeasurement(request)
+            val fed = mutableListOf<Long>()
             var completed: WakeTest? = null
-
-            // Simulate buffered frames draining rapidly after the click, then live 40 ms frames.
-            val bufferedFrames = ((backlogMs + 39L) / 40L).toInt()
-            for (i in 0 until bufferedFrames + 95) {
-                val isBuffered = i < bufferedFrames
-                val readElapsedMs: Long
-                val latencyMs: Long
-                if (isBuffered) {
-                    val remainingLag = (backlogMs - i * 40L).coerceAtLeast(0L)
-                    readElapsedMs = clickMs + 1L + i
-                    latencyMs = remainingLag
-                } else {
-                    val liveIdx = i - bufferedFrames + 1
-                    readElapsedMs = clickMs + liveIdx * 40L
-                    latencyMs = 0L
-                }
-                val frameEndMs = readElapsedMs - latencyMs
-                val frameStartMs = frameEndMs - 40L
-                val result = stepWakeTestFrame(
-                    test = test,
-                    resetDetector = { resets += it },
-                    onSettled = { settledCount++ },
-                    feedAndMeasure = {
-                        measuredCaptureStarts += frameStartMs
-                        false to 0.05f
-                    },
+            var end = 1_000L - backlogMs
+            while (completed == null && end < 1_000L + 6_000L) {
+                completed = stepWakeTestFrame(
+                    test = measurement,
+                    captureEndElapsedMs = end,
+                    resetDetector = {},
+                    resetWindow = {},
+                    feedAndMeasure = { fed += end - 40L; false to 0.05f },
                     takePeakScore = { 0.05f },
-                    readElapsedMs = readElapsedMs,
-                    captureLatencyMs = latencyMs,
-                    frameDurationMs = 40L,
                 )
-                if (result != null) {
-                    completed = result
-                    break
-                }
+                end += 40L
             }
-            assertNotNull("backlog=$backlogMs must complete 3s measurement", completed)
-            assertEquals("backlog=$backlogMs must collect 75 frames", 75, measuredCaptureStarts.size)
-            assertEquals("backlog=$backlogMs must reset once at settle", listOf(0.22f), resets)
-            assertEquals("backlog=$backlogMs must fire onSettled once", 1, settledCount)
-            assertTrue(
-                "backlog=$backlogMs first measured start=${measuredCaptureStarts.first()} must be >= $settleDeadlineMs (press=$pressMs)",
-                measuredCaptureStarts.first() >= settleDeadlineMs,
-            )
-            assertTrue(
-                "backlog=$backlogMs must never include press time $pressMs",
-                measuredCaptureStarts.all { it > pressMs },
-            )
+            assertNotNull("backlog=$backlogMs", completed)
+            assertEquals("backlog=$backlogMs", WakeMeasurement.PREPARE_FRAMES + 75, fed.size)
+            assertTrue("backlog=$backlogMs", fed.first() >= 1_200L)
+            // Tap, preparation and measurement end well inside the 6 s limit of startWakeTest.
+            assertTrue("backlog=$backlogMs", end - 40L <= 1_000L + 4_000L)
         }
-
-        // When AudioTimestamp is unavailable (latency=0) during a fast kernel-buffer burst (fromBacklog=true),
-        // settling holds until a real-time blocking read arrives past the settle deadline.
-        val burstReq = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = clickMs)
-        val burstTest = WakeMeasurement(burstReq, WakeMeasurement.TAP_SETTLE_FRAMES)
-        assertEquals(SettleStep.SETTLING, burstTest.stepSettleAt(clickMs + 250L, 0L, 40L, fromBacklog = true))
-        assertEquals(SettleStep.READY_NOW, burstTest.stepSettleAt(clickMs + 290L, 0L, 40L, fromBacklog = false))
     }
 
     @Test fun wakeTestButtonTouchCancelsOutsideReleaseWithinTouchSlopWithoutBreakingNormalClicks() {

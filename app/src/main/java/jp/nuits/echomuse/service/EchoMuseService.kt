@@ -171,7 +171,8 @@ object EchoMuseRuntime {
     internal fun shouldMuteCallMicForSound(
         nowElapsedMs: Long,
         player: SoundPlayer? = synchronized(soundPlayerLock) { soundPlayer },
-    ): Boolean = soundEchoGuard.isActive(player, nowElapsedMs)
+        captureStartElapsedMs: Long = nowElapsedMs,
+    ): Boolean = soundEchoGuard.overlaps(player, captureStartElapsedMs, nowElapsedMs)
 
     internal fun callSilenceConfigFor(wakeGeneration: Long?): CallSilenceConfig =
         CallSilenceConfig(
@@ -278,7 +279,9 @@ object EchoMuseRuntime {
         wakeCalls = wakeCalls,
         isCallActive = { isCallActive },
         canListen = { closingCallJob?.isCompleted != false && !pendingEndCalls.paused },
-        muteCallInput = { nowElapsed -> shouldMuteCallMicForSound(nowElapsedMs = nowElapsed) },
+        muteCallInput = { captureStart, now ->
+            shouldMuteCallMicForSound(nowElapsedMs = now, captureStartElapsedMs = captureStart)
+        },
         onWake = { generation -> startVoiceCall(wakeGeneration = generation) },
     ) {
         hangupCall("input_overflow")
