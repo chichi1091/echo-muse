@@ -152,6 +152,10 @@ class WakeMeasurementTest {
         val normal = run(setOf(prepared + 20)) { if (it >= prepared + 5) 90.0 else if (it % 4 == 0) 60.0 else 20.0 }
         assertTrue(normal.first.detected)
         assertEquals(prepared - 1, normal.third)
+        // The click of the button is louder than a distant call, but too short to be a voice.
+        val distant = run(setOf(prepared + 20)) { if (it in 2..4) 400.0 else if (it in prepared + 5..prepared + 20) 60.0 else 20.0 }
+        assertTrue(distant.first.detected)
+        assertEquals(listOf(prepared - 1), distant.second)
     }
 
     @Test fun touchDownHoldPausesDetectorWithoutColdResetAndReleasesOnCancelOrTestStart() {

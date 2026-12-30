@@ -96,13 +96,15 @@ internal class WakeMeasurement(val request: WakeTest) {
          * that was already over, so it is not part of the test.
          */
         const val VOICE_RATIO = 0.5
+        /** A voice lasts at least this many preparing frames; the click of the button does not. */
+        const val VOICE_FRAMES = 4
         const val FRAME_MS = RealtimeVoiceCall.FRAME_MS
     }
 
     private val means = mutableListOf<Float>()
     private var detected = false
     private var preparedFrames = 0
-    private var preparePeakRms = 0.0
+    private val prepareRms = mutableListOf<Double>()
     private var leftover = false
     private var voiceMayHaveStarted = false
 
@@ -117,7 +119,7 @@ internal class WakeMeasurement(val request: WakeTest) {
         ) return SettleStep.SETTLING
         if (preparedFrames == PREPARE_FRAMES) {
             if (voiceMayHaveStarted) return SettleStep.READY
-            voiceMayHaveStarted = rms >= preparePeakRms * VOICE_RATIO
+            voiceMayHaveStarted = rms >= prepareRms.sortedDescending()[VOICE_FRAMES - 1] * VOICE_RATIO
             val hadLeftover = leftover
             leftover = !voiceMayHaveStarted
             return when {
@@ -126,7 +128,7 @@ internal class WakeMeasurement(val request: WakeTest) {
                 else -> SettleStep.READY
             }
         }
-        preparePeakRms = maxOf(preparePeakRms, rms)
+        prepareRms += rms
         return when (++preparedFrames) {
             1 -> SettleStep.PREPARE
             PREPARE_FRAMES -> SettleStep.PREPARED
