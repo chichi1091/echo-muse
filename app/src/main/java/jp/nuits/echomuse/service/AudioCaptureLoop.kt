@@ -92,6 +92,7 @@ internal fun shouldFeedWakeDetector(
 internal fun stepWakeTestFrame(
     test: WakeMeasurement,
     captureEndElapsedMs: Long?,
+    rms: Double,
     frameDurationMs: Long = WakeMeasurement.FRAME_MS,
     resetDetector: (Float) -> Unit,
     resetWindow: (Float) -> Unit,
@@ -100,7 +101,7 @@ internal fun stepWakeTestFrame(
     takePeakScore: () -> Float,
 ): WakeTest? {
     val threshold = test.request.threshold / 100f
-    when (test.step(captureEndElapsedMs, frameDurationMs)) {
+    when (test.step(captureEndElapsedMs, rms, frameDurationMs)) {
         SettleStep.SETTLING -> Unit
         SettleStep.PREPARE -> {
             resetDetector(threshold)
@@ -178,7 +179,11 @@ internal class AudioCaptureLoop(
                             (silentSamples + pcmBytes.size / 2).coerceAtMost(muteSamples)
                         } else 0
                         val hwMuted = silentSamples >= muteSamples
-                        val soundSuppressed = muteCallInput(captureStartElapsed, nowElapsed)
+                        // Backlog of unknown age is excluded for as long as it can still hold the sound.
+                        val soundSuppressed = muteCallInput(
+                            captured.earliestStartElapsedMs ?: captureStartElapsed,
+                            nowElapsed,
+                        )
 
                         val callActive = isCallActive()
                         if (callActive) {
@@ -256,6 +261,7 @@ internal class AudioCaptureLoop(
                                 val completed = stepWakeTestFrame(
                                     test = test,
                                     captureEndElapsedMs = captureEndElapsed,
+                                    rms = RealtimeVoiceCall.pcmRms(pcmBytes) / captured.autoGainScale.coerceAtLeast(1.0),
                                     frameDurationMs = frameDurationMs,
                                     resetDetector = detector::resetWithThreshold,
                                     resetWindow = detector::resetWindow,

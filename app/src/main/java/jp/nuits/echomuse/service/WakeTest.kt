@@ -23,7 +23,7 @@ data class WakeTest(
 }
 
 internal enum class SettleStep {
-    /** Not fed: the frame may contain the tap that started the test. */
+    /** Not fed: the frame may contain the tap that started the test, or someone speaking before being asked to. */
     SETTLING,
     /** First clean frame: clear the detector, then feed it. */
     PREPARE,
@@ -86,22 +86,46 @@ internal class WakeMeasurement(val request: WakeTest) {
          * calls that standby hears; without this the test would understate the threshold.
          */
         const val PREPARE_FRAMES = 15
+        /**
+         * The detector remembers a voice for over a second, so "Hey Muse" said too early would be
+         * reported as heard during the test. A frame this many times louder than the room starts
+         * the preparation over; below [ROOM_FLOOR_RMS] every room counts as equally quiet.
+         */
+        const val VOICE_RATIO = 1.4
+        const val ROOM_FLOOR_RMS = 15.0
+        /** A room that never gets quiet, such as one with a TV on, is tested as it is. */
+        const val MAX_QUIET_WAIT_FRAMES = 75
         const val FRAME_MS = RealtimeVoiceCall.FRAME_MS
     }
 
     private val means = mutableListOf<Float>()
     private var detected = false
+    private var tapSettled = false
     private var preparedFrames = 0
+    private var waitedFrames = 0
+    private var roomRms = Double.MAX_VALUE
 
     /**
      * [captureEndElapsedMs] is when the frame was recorded, not when it was read, so a late
      * reader cannot mistake the tap for new audio. Null (unknown) keeps settling.
+     * [rms] is the frame's level before automatic gain.
      */
-    fun step(captureEndElapsedMs: Long?, frameDurationMs: Long = FRAME_MS): SettleStep {
-        if (preparedFrames == 0 && (captureEndElapsedMs == null ||
+    fun step(captureEndElapsedMs: Long?, rms: Double, frameDurationMs: Long = FRAME_MS): SettleStep {
+        if (!tapSettled && (captureEndElapsedMs == null ||
                 captureEndElapsedMs - frameDurationMs < request.startedAtElapsedMs + TAP_SETTLE_MS)
         ) return SettleStep.SETTLING
+        tapSettled = true
         if (preparedFrames == PREPARE_FRAMES) return SettleStep.READY
+        if (waitedFrames++ < MAX_QUIET_WAIT_FRAMES) {
+            val level = rms.coerceAtLeast(ROOM_FLOOR_RMS)
+            // Quieter than what seemed to be the room: that was a voice, and it is in the detector.
+            if (level * VOICE_RATIO < roomRms) preparedFrames = 0
+            roomRms = minOf(roomRms, level)
+            if (level > roomRms * VOICE_RATIO) {
+                preparedFrames = 0
+                return SettleStep.SETTLING
+            }
+        }
         return when (++preparedFrames) {
             1 -> SettleStep.PREPARE
             PREPARE_FRAMES -> SettleStep.PREPARED

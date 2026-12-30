@@ -53,11 +53,11 @@ class WakeMeasurementTest {
 
     @Test fun preparationFollowsTheTapAndPrecedesTheThreeSeconds() {
         val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L))
-        assertEquals(SettleStep.SETTLING, test.step(1_239L)) // Starts 1 ms before the tap has settled.
-        assertEquals(SettleStep.PREPARE, test.step(1_240L))
-        repeat(WakeMeasurement.PREPARE_FRAMES - 2) { assertEquals(SettleStep.PREPARING, test.step(null)) }
-        assertEquals(SettleStep.PREPARED, test.step(null))
-        assertEquals(SettleStep.READY, test.step(null))
+        assertEquals(SettleStep.SETTLING, test.step(1_239L, 12.0)) // Starts 1 ms before the tap has settled.
+        assertEquals(SettleStep.PREPARE, test.step(1_240L, 12.0))
+        repeat(WakeMeasurement.PREPARE_FRAMES - 2) { assertEquals(SettleStep.PREPARING, test.step(null, 12.0)) }
+        assertEquals(SettleStep.PREPARED, test.step(null, 12.0))
+        assertEquals(SettleStep.READY, test.step(null, 12.0))
     }
 
     @Test fun thresholdRangeSupportsUpToPointFiveZeroAndClampsOutOfRangeInputs() {
@@ -93,6 +93,7 @@ class WakeMeasurementTest {
             completed = stepWakeTestFrame(
                 test = test,
                 captureEndElapsedMs = 1_000L + frame * 40L,
+                rms = 12.0,
                 resetDetector = { calls += "cold@$frame:$it" },
                 resetWindow = { calls += "window@$frame:$it" },
                 onPrepared = { calls += "speak@$frame" },
@@ -106,6 +107,50 @@ class WakeMeasurementTest {
         assertEquals(75, completed.means.size)
         assertEquals(0.25f, completed.peakMean, 0f)
         assertEquals(0.48f, completed.peakScore, 0f)
+    }
+
+    @Test fun aVoiceBeforeThePromptStartsThePreparationOver() {
+        /** Returns the frames the detector was fed and cleared at, and the frame of the prompt. */
+        fun run(level: (Int) -> Double): Triple<List<Int>, List<Int>, Int> {
+            val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT))
+            val fed = mutableListOf<Int>()
+            val cleared = mutableListOf<Int>()
+            var prompt = -1
+            for (frame in 0 until 200) {
+                val done = stepWakeTestFrame(
+                    test = test,
+                    captureEndElapsedMs = 1_000L + frame * 40L,
+                    rms = level(frame),
+                    resetDetector = { cleared += frame; fed.clear() },
+                    resetWindow = {},
+                    onPrepared = { prompt = frame },
+                    feedAndMeasure = { fed += frame; false to 0f },
+                    takePeakScore = { 0f },
+                )
+                if (done != null) return Triple(fed, cleared, prompt)
+            }
+            error("The test never finished")
+        }
+        val frames = WakeMeasurement.PREPARE_FRAMES
+        assertEquals(Triple((0 until frames + 75).toList(), listOf(0), frames - 1), run { 12.0 })
+        // "Hey Muse" over frames 5..20: none of it is left in the detector when the prompt appears.
+        assertEquals(
+            Triple((21 until 21 + frames + 75).toList(), listOf(0, 21), 20 + frames),
+            run { if (it in 5..20) 200.0 else 24.0 },
+        )
+        // Already speaking when the preparation begins.
+        assertEquals(
+            Triple((10 until 10 + frames + 75).toList(), listOf(0, 10), 9 + frames),
+            run { if (it < 10) 200.0 else 24.0 },
+        )
+        // The voice being tested, after the prompt, is of course fed.
+        assertEquals(frames - 1, run { if (it >= frames) 900.0 else 24.0 }.third)
+        // Faint sounds in a silent room do not hold the test up; a room that stays loud is tested as it is.
+        assertEquals(frames - 1, run { if (it % 2 == 0) 0.0 else 20.0 }.third)
+        val tv = run { if (it % 5 == 0) 40.0 else 200.0 }
+        assertTrue("prompt=${tv.third}", tv.third in WakeMeasurement.MAX_QUIET_WAIT_FRAMES..WakeMeasurement.MAX_QUIET_WAIT_FRAMES + frames)
+        // Tap, longest wait and measurement fit the 8 s limit of startWakeTest.
+        assertTrue(WakeMeasurement.TAP_SETTLE_MS + (tv.third + 1 + 75) * 40L < 8_000L)
     }
 
     @Test fun touchDownHoldPausesDetectorWithoutColdResetAndReleasesOnCancelOrTestStart() {
@@ -203,18 +248,19 @@ class WakeMeasurementTest {
         // Click at 1,000 ms. The frame recorded over 940..980 stays out no matter when it is read:
         // the step has no read time to be misled by.
         val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L))
-        assertEquals(SettleStep.SETTLING, test.step(980L))
-        assertEquals(SettleStep.SETTLING, test.step(null)) // Backlog without a timestamp.
+        assertEquals(SettleStep.SETTLING, test.step(980L, 12.0))
+        assertEquals(SettleStep.SETTLING, test.step(null, 12.0)) // Backlog without a timestamp.
         for (backlogMs in listOf(0L, 20L, 80L, 160L, 200L, 240L, 280L, 320L)) {
             val request = WakeTest(WakeTest.DEFAULT, startedAtElapsedMs = 1_000L)
             val measurement = WakeMeasurement(request)
             val fed = mutableListOf<Long>()
             var completed: WakeTest? = null
             var end = 1_000L - backlogMs
-            while (completed == null && end < 1_000L + 6_000L) {
+            while (completed == null && end < 1_000L + 8_000L) {
                 completed = stepWakeTestFrame(
                     test = measurement,
                     captureEndElapsedMs = end,
+                    rms = 12.0,
                     resetDetector = {},
                     resetWindow = {},
                     feedAndMeasure = { fed += end - 40L; false to 0.05f },
@@ -225,7 +271,7 @@ class WakeMeasurementTest {
             assertNotNull("backlog=$backlogMs", completed)
             assertEquals("backlog=$backlogMs", WakeMeasurement.PREPARE_FRAMES + 75, fed.size)
             assertTrue("backlog=$backlogMs", fed.first() >= 1_200L)
-            // Tap, preparation and measurement end well inside the 6 s limit of startWakeTest.
+            // Tap, preparation and measurement end well inside the 8 s limit of startWakeTest.
             assertTrue("backlog=$backlogMs", end - 40L <= 1_000L + 4_000L)
         }
     }
