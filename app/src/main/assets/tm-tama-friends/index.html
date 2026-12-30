@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>TMタマフレンズ</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #10172e; font-family: sans-serif; }
+  #backdrop, #scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #backdrop { object-fit: cover; filter: blur(18px) brightness(.72); transform: scale(1.08); }
+  #sceneWrap { position: absolute; inset: 0; display: grid; place-items: center; }
+  #scene { object-fit: contain; animation: breathe 2.4s ease-in-out infinite; transform-origin: 50% 72%; }
+  @keyframes breathe { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-4px) scale(1.004); } }
+  .card { position: absolute; color: #fff; background: rgba(9,18,42,.46); border: 1px solid rgba(255,255,255,.28); border-radius: 22px; padding: 12px 18px; backdrop-filter: blur(6px); text-shadow: 0 2px 8px rgba(0,0,0,.45); }
+  #clockCard { left: 24px; top: 20px; min-width: 210px; }
+  #clock { font-size: 58px; line-height: 1; font-weight: 300; letter-spacing: -2px; }
+  #date { margin-top: 6px; font-size: 19px; }
+  #weather { right: 24px; top: 20px; width: 350px; font-size: 19px; line-height: 1.45; text-align: right; white-space: nowrap; }
+  #kohaku { position: absolute; left: 18px; bottom: 8px; width: 150px; height: 150px; object-fit: contain; filter: drop-shadow(0 8px 12px rgba(0,0,0,.35)); animation: bounce 1.2s ease-in-out infinite; transform-origin: 50% 90%; }
+  @keyframes bounce { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-13px) rotate(1deg); } }
+  .note { position: absolute; color: rgba(255,255,255,.9); font-size: 34px; text-shadow: 0 2px 10px rgba(0,0,0,.35); animation: rise 3.6s ease-in infinite; pointer-events: none; }
+  @keyframes rise { 0% { transform: translateY(24px) rotate(-8deg); opacity: 0; } 18% { opacity: .95; } 100% { transform: translateY(-150px) rotate(12deg); opacity: 0; } }
+  #bubble { position: absolute; left: 142px; bottom: 118px; max-width: 280px; padding: 10px 16px; border-radius: 20px; background: rgba(255,255,255,.94); color: #24304d; font-size: 20px; font-weight: 700; opacity: 0; transform: translateY(8px); transition: .25s; pointer-events: none; }
+  #bubble.show { opacity: 1; transform: translateY(0); }
+  body.night #clockCard, body.night #weather { background: rgba(5,10,30,.52); }
+</style>
+</head>
+<body>
+<img id="backdrop" alt="">
+<div id="sceneWrap"><img id="scene" alt="TMタマフレンズ"></div>
+<div id="clockCard" class="card"><div id="clock">--:--</div><div id="date"></div></div>
+<div id="weather" class="card">長野市<br>天気を取得中…</div>
+<img id="kohaku" src="kohaku.png" alt="琥珀">
+<div id="bubble">いっしょに聴こう♪</div>
+<script>
+const scene = document.getElementById('scene');
+const backdrop = document.getElementById('backdrop');
+const clock = document.getElementById('clock');
+const date = document.getElementById('date');
+const weather = document.getElementById('weather');
+const bubble = document.getElementById('bubble');
+const kohaku = document.getElementById('kohaku');
+let bubbleTimer;
+
+function updateSceneAndClock() {
+  const now = new Date();
+  const hour = now.getHours();
+  const isDay = hour >= 6 && hour < 18;
+  const src = isDay ? 'day.webp' : 'night.webp';
+  if (!scene.src.endsWith(src)) { scene.src = src; backdrop.src = src; }
+  document.body.classList.toggle('night', !isDay);
+  clock.textContent = now.toLocaleTimeString('ja-JP', {hour:'2-digit', minute:'2-digit', hour12:false});
+  date.textContent = now.toLocaleDateString('ja-JP', {month:'long', day:'numeric', weekday:'long'});
+}
+
+function weatherText(code) {
+  if (code === 0) return '晴れ';
+  if ([1,2].includes(code)) return '晴れ時々くもり';
+  if (code === 3) return 'くもり';
+  if ([45,48].includes(code)) return '霧';
+  if ([51,53,55,56,57].includes(code)) return '霧雨';
+  if ([61,63,65,66,67,80,81,82].includes(code)) return '雨';
+  if ([71,73,75,77,85,86].includes(code)) return '雪';
+  if ([95,96,99].includes(code)) return '雷雨';
+  return '天気';
+}
+
+async function updateWeather() {
+  try {
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=36.6485&longitude=138.1942&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo&forecast_days=1';
+    const data = await (await fetch(url)).json();
+    const temp = Math.round(data.current.temperature_2m);
+    const high = Math.round(data.daily.temperature_2m_max[0]);
+    const low = Math.round(data.daily.temperature_2m_min[0]);
+    const rain = data.daily.precipitation_probability_max[0];
+    weather.innerHTML = `長野市 ${weatherText(data.current.weather_code)} ${temp}℃<br>最高 ${high}℃ / 最低 ${low}℃・降水 ${rain}%`;
+  } catch (_) {
+    weather.innerHTML = '長野市<br>天気を取得できません';
+  }
+}
+
+function addNote(x, delay = 0, encore = false) {
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = ['♪','♫','♩'][Math.floor(Math.random() * 3)];
+  note.style.left = x + '%';
+  note.style.bottom = (encore ? 28 : 24) + '%';
+  note.style.animationDelay = delay + 's';
+  note.style.fontSize = (encore ? 42 : 32) + 'px';
+  document.body.appendChild(note);
+  setTimeout(() => note.remove(), 4200 + delay * 1000);
+}
+
+function encore() {
+  [34,43,52,61,70].forEach((x, i) => addNote(x, i * .12, true));
+  kohaku.animate([
+    { transform: 'translateY(0) scale(1)' },
+    { transform: 'translateY(-34px) scale(1.06)' },
+    { transform: 'translateY(0) scale(1)' }
+  ], { duration: 650, easing: 'ease-out' });
+  bubble.textContent = ['いっしょに聴こう♪','アンコール！','いい音だね♪'][Math.floor(Math.random() * 3)];
+  bubble.classList.add('show');
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2400);
+}
+
+document.body.addEventListener('click', encore);
+updateSceneAndClock();
+updateWeather();
+setInterval(updateSceneAndClock, 1000);
+setInterval(updateWeather, 60 * 60 * 1000);
+setInterval(() => addNote(38 + Math.random() * 28), 1800);
+</script>
+</body>
+</html>

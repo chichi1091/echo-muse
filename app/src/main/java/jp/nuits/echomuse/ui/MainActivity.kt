@@ -50,6 +50,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
 import jp.nuits.echomuse.service.ChatAction
@@ -260,6 +261,7 @@ class MainActivity : Activity() {
     private lateinit var dimScrimView: View
 
     private lateinit var standbyContainer: FrameLayout
+    private lateinit var tmFriendsContainer: FrameLayout
     private lateinit var suspendedPanel: FrameLayout
     private lateinit var callContainer: FrameLayout
     private lateinit var setupContainer: FrameLayout
@@ -356,7 +358,7 @@ class MainActivity : Activity() {
         clockJob = uiScope.launch {
             while (isActive) {
                 updateClockText()
-                walk.tick(standbyContainer.isShown && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
+                walk.tick(standbyContainer.isShown && tmFriendsContainer.visibility != View.VISIBLE && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 delay(1000L)
             }
@@ -532,6 +534,7 @@ class MainActivity : Activity() {
         }
 
         standbyContainer = buildStandbyLayout()
+        tmFriendsContainer = buildTmFriendsLayout()
         callContainer = buildCallLayout()
         setupContainer = buildSetupLayout()
         suspendedPanel = buildSuspendedLayout()
@@ -551,6 +554,7 @@ class MainActivity : Activity() {
         }
 
         rootFrame.addView(standbyContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        rootFrame.addView(tmFriendsContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(callContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(setupContainer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         rootFrame.addView(suspendedPanel, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -710,8 +714,50 @@ class MainActivity : Activity() {
             maxLines = 1
             setOnClickListener { standbyPrimaryCard.performClick() }
         }
-        panel.place(talk, 40, 372, 438, 74)
+        panel.place(talk, 40, 372, 286, 74)
+        val tmFriends = label("TM\nタマフレンズ", 19, true).apply {
+            setTextColor(Color.WHITE)
+            background = roundedBg(0xCC253555.toInt(), 37f, 0x66FFFFFF, 1)
+            contentDescription = "TMタマフレンズを表示"
+            setOnClickListener {
+                walk.stop()
+                tmFriendsContainer.visibility = View.VISIBLE
+            }
+        }
+        panel.place(tmFriends, 338, 372, 140, 74)
         walk = StandbyMotion(panel, lake, shade, portrait, clock, talk, listOf(gear, standbyNightBtn, brand))
+    }
+
+    private fun buildTmFriendsLayout() = FrameLayout(this).apply {
+        visibility = View.GONE
+        setBackgroundColor(0xFF10172E.toInt())
+        val webView = WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            setBackgroundColor(0xFF10172E.toInt())
+            loadUrl("file:///android_asset/tm-tama-friends/index.html")
+        }
+        addView(webView, MATCH_PARENT, MATCH_PARENT)
+        val container = this
+        val back = label("← 戻る", 22, true).apply {
+            setTextColor(ink)
+            background = roundedBg(mint, 30f)
+            contentDescription = "Echo Museの画面に戻る"
+            setOnClickListener { container.visibility = View.GONE }
+        }
+        place(back, 796, 414, 140, 52)
+        val talkFromTm = label("タップして話す", 21, true).apply {
+            setTextColor(ink)
+            background = roundedBg(0xE6FFFFFF.toInt(), 30f)
+            contentDescription = "Echo Museと話す"
+            setOnClickListener {
+                container.visibility = View.GONE
+                EchoMuseRuntime.startVoiceCall()
+            }
+        }
+        place(talkFromTm, 188, 414, 190, 52)
     }
 
     private fun buildCallLayout() = FrameLayout(this).apply {
@@ -1321,6 +1367,7 @@ class MainActivity : Activity() {
         val showSuspended = stage == ScreenStage.STANDBY && st.suspendedVmId != null
         suspendedPanel.visibility = if (showSuspended) View.VISIBLE else View.GONE
         standbyContainer.visibility = if (stage == ScreenStage.STANDBY && !showSuspended) View.VISIBLE else View.GONE
+        if (stage != ScreenStage.STANDBY || showSuspended) tmFriendsContainer.visibility = View.GONE
         callContainer.visibility = if (stage == ScreenStage.CALL) View.VISIBLE else View.GONE
         setupContainer.visibility = if (stage == ScreenStage.SETUP) View.VISIBLE else View.GONE
 
@@ -1355,7 +1402,7 @@ class MainActivity : Activity() {
         }
         if (talk.text != action) {
             talk.text = action
-            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 16 else 96
+            val inset = if (blocked || st.errorSeverity != ErrorSeverity.NONE) 12 else 28
             talk.setPadding(inset, 0, inset, 0)
             talk.background = roundedBg(if (blocked) 0x20FFFFFF else mint, 37f)
             talk.setTextColor(if (blocked) Color.WHITE else ink)
