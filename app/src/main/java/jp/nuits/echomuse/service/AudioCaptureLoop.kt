@@ -74,6 +74,23 @@ internal fun shouldResetWakeDetector(
     currentRequest = currentRequest,
 ) != WakeResetAction.NONE
 
+internal fun stepWakeTestFrame(
+    test: WakeMeasurement,
+    resetWindow: (Float) -> Unit,
+    feedAndMeasure: () -> Pair<Boolean, Float>,
+    takePeakScore: () -> Float,
+): WakeTest? = when (test.stepSettle()) {
+    SettleStep.SETTLING -> null
+    SettleStep.SETTLED_NOW -> {
+        resetWindow(test.request.threshold / 100f)
+        null
+    }
+    SettleStep.READY -> {
+        val (hit, peakWindowMean) = feedAndMeasure()
+        if (test.append(peakWindowMean, hit)) test.result(takePeakScore()) else null
+    }
+}
+
 internal class AudioCaptureLoop(
     private val scope: CoroutineScope,
     private val _state: MutableStateFlow<EchoMuseUiState>,
@@ -90,6 +107,8 @@ internal class AudioCaptureLoop(
     private var activeRecord: AndroidMic24kCapture? = null
     val inputLatencyMs: Long
         get() = activeRecord?.inputLatencyMs ?: 0L
+    val autoGainScale: Double
+        get() = activeRecord?.autoGainScale ?: 1.0
 
     fun ensureAudioLoop() {
         if (audioLoopJob?.isActive == true) return
@@ -107,10 +126,6 @@ internal class AudioCaptureLoop(
                     detector = WakeWordDetector()
                     record = AndroidMic24kCapture()
                     activeRecord = record
-                    if (loggedCaptureRate != record.deviceRate) {
-                        Log.i("EchoMuse", "Microphone capture rate: ${record.deviceRate}Hz")
-                        loggedCaptureRate = record.deviceRate
-                    }
 
                     var silentSamples = 0
                     val muteSamples = RealtimeVoiceCall.SAMPLE_RATE * 600 / 1000
@@ -121,6 +136,10 @@ internal class AudioCaptureLoop(
                     while (isActive && _state.value.hasMicPermission) {
                         val generation = wakeCalls.generation
                         val captured = record.nextCapturedFrame()
+                        if (loggedCaptureRate != captured.nativeSampleRate) {
+                            Log.i("EchoMuse", "Microphone capture rate: ${captured.nativeSampleRate}Hz")
+                            loggedCaptureRate = captured.nativeSampleRate
+                        }
                         val pcmBytes = captured.pcm24k
                         val nowElapsed = SystemClock.elapsedRealtime()
                         silentSamples = if (pcmBytes.all { it == 0.toByte() }) {
@@ -190,21 +209,31 @@ internal class AudioCaptureLoop(
 
                         var woke = false
                         if (willFeed) {
-                            val hit = detector.feedPcm(captured.nativePcm, sampleRateHz = captured.nativeSampleRate)
                             val test = measurement
                             if (test != null) {
-                                when (test.stepSettle()) {
-                                    SettleStep.SETTLING -> Unit
-                                    SettleStep.SETTLED_NOW -> detector.resetWindow(test.request.threshold / 100f)
-                                    SettleStep.READY -> {
-                                        if (test.append(detector.takePeakWindowMean(), hit)) {
-                                            val result = test.result(detector.takePeakScore())
-                                            _state.update { it.finishWakeTest(test.request, result) }
-                                        }
-                                    }
+                                val completed = stepWakeTestFrame(
+                                    test = test,
+                                    resetWindow = detector::resetWindow,
+                                    feedAndMeasure = {
+                                        val hit = detector.feedPcm(
+                                            captured.nativePcm,
+                                            sampleRateHz = captured.nativeSampleRate,
+                                        )
+                                        hit to detector.takePeakWindowMean()
+                                    },
+                                    takePeakScore = detector::takePeakScore,
+                                )
+                                if (completed != null) {
+                                    _state.update { it.finishWakeTest(test.request, completed) }
                                 }
-                            } else if (shouldDetect) {
-                                woke = hit
+                            } else {
+                                val hit = detector.feedPcm(
+                                    captured.nativePcm,
+                                    sampleRateHz = captured.nativeSampleRate,
+                                )
+                                if (shouldDetect) {
+                                    woke = hit
+                                }
                             }
                         }
 

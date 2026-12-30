@@ -92,4 +92,78 @@ class WakeMeasurementTest {
             EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
         }
     }
+
+    @Test fun tapSettleDoesNotFeedDetectorUntilSettledAndResetsWindowBefore75Frames() {
+        val test = WakeMeasurement(WakeTest(WakeTest.DEFAULT), WakeMeasurement.TAP_SETTLE_FRAMES)
+        val fedFrames = mutableListOf<Int>()
+        val resets = mutableListOf<Float>()
+        var completed: WakeTest? = null
+        for (frame in 0 until 80) {
+            val result = stepWakeTestFrame(
+                test = test,
+                resetWindow = { resets += it },
+                feedAndMeasure = {
+                    fedFrames += frame
+                    (frame == 40) to if (frame == 40) 0.25f else 0.04f
+                },
+                takePeakScore = { 0.48f },
+            )
+            if (frame < 79) {
+                assertNull(result)
+            } else {
+                completed = result
+            }
+        }
+        // Frames 0..4 (200 ms tap-thud settle window) never feed the wake-word detector.
+        assertEquals((5 until 80).toList(), fedFrames)
+        assertEquals(listOf(0.22f), resets)
+        assertNotNull(completed)
+        assertTrue(completed!!.detected)
+        assertEquals(75, completed.means.size)
+        assertEquals(0.25f, completed.peakMean, 0f)
+        assertEquals(0.48f, completed.peakScore, 0f)
+    }
+
+    @Test fun shortSoundEffectAndInterruptionHoldEchoSuppressionThrough220msTail() {
+        val originalFactory = EchoMuseRuntime.soundPlayerFactory
+        EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
+        try {
+            val guard = jp.nuits.muse.audio.PlaybackEchoGuard(220L)
+            var currentState = jp.nuits.muse.audio.SoundPlayer.State.IDLE
+            val player = object : jp.nuits.muse.audio.SoundPlayer {
+                override val state get() = currentState
+                override val interruptions = 0L
+                override suspend fun play(mp3: ByteArray, limitMs: Int, beforeStart: () -> Unit): Int {
+                    beforeStart()
+                    guard.isActive(busy = true, nowElapsedMs = 5L)
+                    guard.isActive(busy = true, nowElapsedMs = 35L)
+                    return 30
+                }
+                override fun isPlayingOrInEchoTail(nowElapsedMs: Long): Boolean =
+                    guard.isActive(busy = currentState == jp.nuits.muse.audio.SoundPlayer.State.BUSY, nowElapsedMs = nowElapsedMs)
+            }
+            EchoMuseRuntime.soundPlayerFactory = { player }
+
+            // Short 30 ms sound [5 ms, 35 ms] completes between 0 ms and 40 ms mic reads.
+            kotlinx.coroutines.runBlocking {
+                EchoMuseRuntime.runtimeSoundPlayer.play(ByteArray(4), 30_000) {}
+            }
+            assertEquals(jp.nuits.muse.audio.SoundPlayer.State.IDLE, player.state)
+            assertTrue(EchoMuseRuntime.runtimeSoundPlayer.isPlayingOrInEchoTail(40L))
+            assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 40L))
+            assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 240L))
+            assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 255L))
+
+            // Closing an actively playing sound preserves the 220 ms room echo tail.
+            currentState = jp.nuits.muse.audio.SoundPlayer.State.BUSY
+            assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_000L))
+            EchoMuseRuntime.closeSoundPlayer(nowElapsedMs = 1_020L)
+            currentState = jp.nuits.muse.audio.SoundPlayer.State.IDLE
+            assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_239L))
+            assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_240L))
+        } finally {
+            EchoMuseRuntime.soundPlayerFactory = originalFactory
+            EchoMuseRuntime.attachStoreForTest(null, initialState = EchoMuseUiState())
+        }
+    }
 }

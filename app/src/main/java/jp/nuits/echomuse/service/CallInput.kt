@@ -9,6 +9,7 @@ internal class CallInput(
     private val buffer: PreRollFrameBuffer,
     private val muteInput: () -> Boolean = { false },
     private val deviceLatencyMs: () -> Long = { 0L },
+    private val gainScale: () -> Double = { 1.0 },
     private val active: () -> Boolean,
 ) : VoicePcmSource {
     override val realtime = true
@@ -18,6 +19,8 @@ internal class CallInput(
         get() = (deviceLatencyMs().coerceAtLeast(0L) +
             buffer.backlogBytes().toLong() * 1000L / (RealtimeVoiceCall.SAMPLE_RATE * 2L))
             .coerceAtMost(RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
+    override val autoGainScale: Double
+        get() = gainScale().let { if (it.isFinite() && it > 1.0) it else 1.0 }
     override fun backlogBytes() = buffer.backlogBytes()
 
     override suspend fun nextFrame(): ByteArray? {

@@ -216,27 +216,39 @@ class DeviceControlsTest {
         assertEquals(4, silenced.size)
         assertTrue(silenced.all { it == 0.toByte() })
 
-        assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(busy = true, nowElapsedMs = 1_000L))
-        assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(busy = false, nowElapsedMs = 1_219L))
-        assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(busy = false, nowElapsedMs = 1_220L))
+        val fakePlayer = object : jp.nuits.muse.audio.SoundPlayer {
+            var current = jp.nuits.muse.audio.SoundPlayer.State.BUSY
+            override val state get() = current
+            override val interruptions = 0L
+            override suspend fun play(mp3: ByteArray, limitMs: Int, beforeStart: () -> Unit) = 0
+        }
+        assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_000L, player = fakePlayer))
+        fakePlayer.current = jp.nuits.muse.audio.SoundPlayer.State.IDLE
+        assertTrue(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_219L, player = fakePlayer))
+        assertFalse(EchoMuseRuntime.shouldMuteCallMicForSound(nowElapsedMs = 1_220L, player = fakePlayer))
 
         muted = false
         buffer.pushFrame(byteArrayOf(12, 34, 56, 78), nowElapsedMs = 200L)
         val live = runBlocking { requireNotNull(input.nextFrame()) }
         assertTrue(live.contentEquals(byteArrayOf(12, 34, 56, 78)))
-        EchoMuseRuntime.closeSoundPlayer()
+        EchoMuseRuntime.closeSoundPlayer(clearEchoTail = true)
     }
 
     @Test fun callInputForwardsDeviceAndBacklogInputLatencyWithinSdkCap() {
         val buffer = jp.nuits.muse.wakeword.PreRollFrameBuffer()
         buffer.startCapture(includePreRoll = false)
         var hwLatency = 120L
+        var liveGainScale = 4.13
         val input = CallInput(
             buffer = buffer,
             deviceLatencyMs = { hwLatency },
+            gainScale = { liveGainScale },
             active = { true },
         )
         assertEquals(120L, input.inputLatencyMs)
+        assertEquals(4.13, input.autoGainScale, 0.0)
+        liveGainScale = 0.5
+        assertEquals(1.0, input.autoGainScale, 0.0)
         // Two 40ms frames (3840 bytes) in backlog add 80ms while queued.
         buffer.pushFrame(ByteArray(1920), nowElapsedMs = 10L)
         buffer.pushFrame(ByteArray(1920), nowElapsedMs = 50L)

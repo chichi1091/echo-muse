@@ -149,6 +149,12 @@ object EchoMuseRuntime {
                 }
             }
 
+        override fun isPlayingOrInEchoTail(nowElapsedMs: Long): Boolean =
+            synchronized(soundPlayerLock) {
+                soundPlayer?.takeIf { it.state != SoundPlayer.State.CLOSED }
+                    ?.isPlayingOrInEchoTail(nowElapsedMs) == true
+            }
+
         override suspend fun play(mp3: ByteArray, limitMs: Int, beforeStart: () -> Unit): Int =
             obtainSoundPlayer().play(mp3, limitMs) {
                 if (isMediaMuted()) throw CommandFailure("muted", "Sound is muted")
@@ -156,10 +162,13 @@ object EchoMuseRuntime {
             }
     }
 
+    internal fun shouldMuteCallMicForSound(): Boolean =
+        shouldMuteCallMicForSound(nowElapsedMs = SystemClock.elapsedRealtime())
+
     internal fun shouldMuteCallMicForSound(
-        busy: Boolean = synchronized(soundPlayerLock) { soundPlayer?.state == SoundPlayer.State.BUSY },
-        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
-    ): Boolean = soundEchoGuard.isActive(busy, nowElapsedMs)
+        nowElapsedMs: Long,
+        player: SoundPlayer? = synchronized(soundPlayerLock) { soundPlayer },
+    ): Boolean = soundEchoGuard.isActive(player, nowElapsedMs)
 
     internal fun callSilenceConfigFor(wakeGeneration: Long?): CallSilenceConfig =
         CallSilenceConfig(
@@ -171,11 +180,19 @@ object EchoMuseRuntime {
         return audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
     }
 
-    internal fun closeSoundPlayer() {
+    internal fun closeSoundPlayer(
+        clearEchoTail: Boolean = false,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime(),
+    ) {
         val current = synchronized(soundPlayerLock) {
             soundInterruptions.incrementAndGet()
-            soundEchoGuard.clear()
-            soundPlayer.also { soundPlayer = null }
+            val active = soundPlayer.also { soundPlayer = null }
+            if (clearEchoTail) {
+                soundEchoGuard.clear()
+            } else if (active?.isPlayingOrInEchoTail(nowElapsedMs) == true) {
+                soundEchoGuard.isActive(busy = true, nowElapsedMs = nowElapsedMs)
+            }
+            active
         }
         try {
             (current as? Closeable)?.close()
@@ -339,7 +356,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
         testStoreDir: File? = null,
         initialState: EchoMuseUiState? = null,
     ) {
-        closeSoundPlayer()
+        closeSoundPlayer(clearEchoTail = true, nowElapsedMs = 0L)
         linkStopDeferred?.complete(Unit)
         linkLoopJob?.cancel()
         linkLoopJob = null
@@ -966,6 +983,7 @@ A bedside and desk smart display running Echo Muse on LineageOS 18.1 with a 960x
                     buffer = preRollBuffer,
                     muteInput = ::shouldMuteCallMicForSound,
                     deviceLatencyMs = { capture.inputLatencyMs },
+                    gainScale = { capture.autoGainScale },
                 ) { isCallGenActive(callGen) }
 
                 val silenceTimer = CallSilenceTimer(
