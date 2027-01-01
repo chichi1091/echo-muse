@@ -164,6 +164,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 - **Kotlin Coroutines** (`org.jetbrains.kotlinx:kotlinx-coroutines-*`) — Apache License 2.0
 - **Gson** (`com.google.code.gson:gson`) — Apache License 2.0
+- **lib-recur** (`org.dmfs:lib-recur`, with its dependencies `org.dmfs:rfc5545-datetime` and `org.dmfs:jems2`), Copyright (c) Marten Gajda — Apache License 2.0. Expands recurring Google Calendar events.
 - **OkHttp** (`com.squareup.okhttp3:okhttp`, transitive via `muse-gadget-android:core`) — Apache License 2.0
 - **Bouncy Castle Provider** (`org.bouncycastle:bcprov-jdk18on`, transitive via `muse-gadget-android:core`) — MIT License
 - **ONNX Runtime Android 1.24.3** (`com.microsoft.onnxruntime:onnxruntime-android`, transitive via `echo-muse-custom-wake`), Copyright (c) Microsoft Corporation — [MIT License](https://github.com/microsoft/onnxruntime/blob/v1.24.3/LICENSE) and [third-party notices](https://github.com/microsoft/onnxruntime/blob/v1.24.3/ThirdPartyNotices.txt)

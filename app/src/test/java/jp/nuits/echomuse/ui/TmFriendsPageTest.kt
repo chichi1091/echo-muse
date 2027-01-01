@@ -50,4 +50,11 @@ class TmFriendsPageTest {
         assertTrue(literal || viaConst)
         assertTrue(has("""stopPropagation\(\s*\)"""))
     }
+
+    @Test fun scheduleUsesTextContentAndAgendaClosesAfter20Seconds() {
+        // A missing marker makes the section the whole page, which contains innerHTML, so this fails.
+        assertFalse(html.substringAfter("// Schedule from the app").substringBefore("function addNote").contains("innerHTML"))
+        assertTrue(has("""window\.setSchedule\s*=""") && has("""AGENDA_OPEN_MS\s*=\s*20\s*\*\s*1000\b"""))
+        assertTrue(has("""setTimeout\(\s*closeAgenda\s*,\s*AGENDA_OPEN_MS\s*\)"""))
+    }
 }

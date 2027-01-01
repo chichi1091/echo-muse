@@ -539,6 +539,9 @@ ${WakeCommandController.deviceGuideSection(s(R.string.wake_default, "Hey Muse"))
                 val dir = File(ctx.filesDir, "musegadget")
                 storeDir = dir
                 store = GadgetStateStore(dir)
+                calendar = CalendarSync(CalendarUrlStore(File(ctx.filesDir, "calendar"))) { snap ->
+                    _state.update { it.copy(schedule = snap) }
+                }.also { it.start() }
             }
         }
         refreshStateFromDisk()
@@ -687,6 +690,25 @@ ${WakeCommandController.deviceGuideSection(s(R.string.wake_default, "Hey Muse"))
                 errorSeverity = if (pairing != null && prev.errorSeverity == ErrorSeverity.AUTH_REQUIRED) ErrorSeverity.NONE else prev.errorSeverity,
                 errorMessage = if (pairing != null && prev.errorSeverity == ErrorSeverity.AUTH_REQUIRED) "" else prev.errorMessage,
             )
+        }
+    }
+
+    private var calendar: CalendarSync? = null
+
+    /**
+     * Registers the addresses the admin script left in the app's private incoming file: blank removes
+     * them, no file changes nothing. Returns how many are registered.
+     */
+    fun setCalendarUrls(): Result<Int> {
+        val sync = calendar ?: return Result.failure(IllegalStateException("Not initialized"))
+        val text = sync.takeIncoming() ?: return Result.failure(IllegalStateException("missing urls"))
+        // The message stays fixed: the rejected text may be a private address.
+        val urls = CalendarFeed.parseUrls(text) ?: return Result.failure(IllegalArgumentException("invalid calendar urls"))
+        return try {
+            sync.setUrls(urls)
+            Result.success(urls.size)
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("could not save calendar urls"))
         }
     }
 
@@ -2551,6 +2573,7 @@ class EchoMuseService : Service() {
 class AdminCommandReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_SET_TOKEN = "jp.nuits.echomuse.ACTION_SET_TOKEN"
+        const val ACTION_SET_CALENDAR = "jp.nuits.echomuse.ACTION_SET_CALENDAR"
         const val ACTION_START_PAIRING = "jp.nuits.echomuse.ACTION_START_PAIRING"
         const val ACTION_STOP_PAIRING = "jp.nuits.echomuse.ACTION_STOP_PAIRING"
         const val ACTION_START_CALL = "jp.nuits.echomuse.ACTION_START_CALL"
@@ -2574,6 +2597,16 @@ class AdminCommandReceiver : BroadcastReceiver() {
                 resultCode = if (res.isSuccess) 0 else 1
                 resultData = if (res.isSuccess) {
                     "OK: ${EchoMuseRuntime.state.value.sdkTokenFingerprint}"
+                } else {
+                    "ERROR: ${res.exceptionOrNull()?.message}"
+                }
+            }
+            ACTION_SET_CALENDAR -> {
+                // No extras are read: extras stay in the `dumpsys activity broadcasts` history, and the URLs are secret.
+                val res = EchoMuseRuntime.setCalendarUrls()
+                resultCode = if (res.isSuccess) 0 else 1
+                resultData = if (res.isSuccess) {
+                    "OK: ${res.getOrThrow()} calendar(s)"
                 } else {
                     "ERROR: ${res.exceptionOrNull()?.message}"
                 }
