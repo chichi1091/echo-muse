@@ -21,6 +21,7 @@
   #weather .now b { display: block; font-size: 34px; font-weight: 300; line-height: 1.1; }
   .day { flex: 1; min-width: 0; text-align: center; font-size: 16px; line-height: 1.25; white-space: nowrap; }
   .day i { display: block; font-style: normal; font-size: 26px; line-height: 1.2; }
+  #weather .day span:first-child { font-size: 13px; }
   .lo { color: #a9c8ff; }
   .sat { color: #9cc4ff; }
   .sun { color: #ffaaa5; }
@@ -129,7 +130,8 @@ function renderWeather() {
     const { m, d, wd } = dayParts(day.date);
     const [text, icon] = weatherKind(day.code);
     const cls = wd === 6 ? 'sat' : wd === 0 ? 'sun' : '';
-    const label = day.date === today ? '今日' : '日月火水木金土'[wd];
+    const name = '日月火水木金土'[wd];
+    const label = day.date === today ? '今日' : full ? name : `${m}/${d}(${name})`;
     const rain = day.rain === null ? '–' : day.rain;
     return `<div class="day"><span class="${cls}">${label}</span>` +
       (full ? `<br>${m}/${d}<i>${icon}</i><span class="kind">${text}</span><span class="hi">${day.high}°</span><br><span class="lo">${day.low}°</span><br>☔${rain}%`
