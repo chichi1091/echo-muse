@@ -40,6 +40,7 @@ object CalendarFeed {
     private const val MAX_SERIES = 2_000
     private const val MAX_OVERRIDES = 2_000
     private const val MAX_EXDATES = 5_000
+    private const val MAX_RULE_COMBINATIONS = 5_000L
     private const val MAX_URL_CHARS = 512
     const val UNTITLED = "（題名なし）"
 
@@ -384,11 +385,27 @@ object CalendarFeed {
         }
     }
 
+    /**
+     * lib-recur builds a whole interval in memory before the first instance, so a rule multiplying long
+     * BY lists (anyone can send one in an invitation) exhausts the heap before any instance limit applies.
+     */
+    private fun isExplosive(rrule: String): Boolean {
+        var combinations = 1L
+        for (part in rrule.split(';')) {
+            if (!part.trim().startsWith("BY", ignoreCase = true)) continue
+            combinations *= part.count { it == ',' } + 1L
+            if (combinations > MAX_RULE_COMBINATIONS) return true
+        }
+        return false
+    }
+
     private fun expand(
         raw: Raw, zone: ZoneId, winStart: Long, winEnd: Long, excluded: Set<String>, out: MutableList<CalendarEvent>, budget: IntArray,
     ) {
         try {
-            val rule = RecurrenceRule(raw.rrule ?: return, RecurrenceRule.RfcMode.RFC5545_LAX)
+            val rrule = raw.rrule ?: return
+            if (isExplosive(rrule)) return
+            val rule = RecurrenceRule(rrule, RecurrenceRule.RfcMode.RFC5545_LAX)
             // Sub-daily series would flood a day view and are not something a calendar shows as events.
             if (rule.freq == Freq.SECONDLY || rule.freq == Freq.MINUTELY || rule.freq == Freq.HOURLY) return
             val span = span(raw, zone) ?: return
@@ -433,6 +450,8 @@ object CalendarFeed {
             }
         } catch (_: Exception) {
             // A rule the library rejects drops only this series.
+        } catch (_: OutOfMemoryError) {
+            // Backstop: lose one series rather than crash again on every start.
         }
     }
 }

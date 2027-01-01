@@ -146,6 +146,22 @@ class CalendarFeedTest {
         assertEquals(kept.sortedBy { it.startMs }, kept)
     }
 
+    @Test fun explosiveRuleIsDroppedAndOthersSurvive() {
+        fun list(r: IntRange) = r.joinToString(",")
+        val time = ";BYHOUR=${list(0..23)};BYMINUTE=${list(0..59)};BYSECOND=${list(0..59)}"
+        listOf(
+            "FREQ=YEARLY;BYYEARDAY=${list(1..366)}$time",
+            "FREQ=YEARLY;BYMONTH=${list(1..12)};BYMONTHDAY=${list(1..31)}$time".lowercase(),
+            "FREQ=DAILY$time",
+        ).forEach { rule ->
+            val bad = v("SUMMARY:毎秒", "DTSTART;TZID=Asia/Tokyo:20200101T000000", "RRULE:$rule", uid = "bad")
+            assertEquals(listOf(morning(4)), events(feed(bad, daily("RRULE:FREQ=DAILY"))))
+        }
+        // Dense but ordinary rules still work.
+        val days = series("20260101T090000", "RRULE:FREQ=YEARLY;BYMONTH=${list(1..12)};BYMONTHDAY=${list(1..31)}")
+        assertEquals(listOf(morning(4)), events(feed(days)))
+    }
+
     @Test fun unreadableInputThrowsWithoutFeedText() {
         val feedText = "秘密の題名 https://calendar.google.com/x"
         listOf(
