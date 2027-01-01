@@ -16,6 +16,14 @@ The `sound.play` command is exposed through `AndroidSoundPlayer` and `LinkSessio
 - It fetches an MP3 file from the Muse VM via `/fs/raw/` and plays it (up to 512 KiB and 30 seconds).
 - Only one sound can play at a time; overlapping requests during playback return `busy`. Sounds invoked during an active call mute the call microphone and pause the silence countdown for playback plus a short echo tail. When a call starts, ends, or barges in, the control connection ends, the device is unpaired, media volume is set to 0, or the service stops, `AndroidSoundPlayer.close()` stops playback and releases resources.
 
+## Captions in a video call
+
+A video call itself carries only sound and pictures. Echo Muse reads both what the user said (`message.user`, light blue) and Muse's replies from the call's chat.
+
+- A completed reply ending in a question extends the silence timeout as in voice calls.
+- The captions keep the order of the chat, and the text of a reply can arrive at another time than the voice.
+- `dumpsys activity service` lists the times as `chat.user` and `chat.reply`, never the text.
+
 ## Media playback
 
 When Echo Muse is allowed under "Notification access" in LineageOS, it can control the active MediaSession that Android gives the highest priority. Notification content is not used.
