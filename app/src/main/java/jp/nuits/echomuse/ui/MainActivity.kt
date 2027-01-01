@@ -364,6 +364,7 @@ class MainActivity : Activity() {
         clockJob = uiScope.launch {
             while (isActive) {
                 updateClockText()
+                EchoMuseRuntime.applyAutoNightDim(LocalDateTime.now().hour)
                 walk.tick(standbyContainer.isShown && tmFriendsContainer.visibility != View.VISIBLE && hasWindowFocus() && settingsOverlay.visibility != View.VISIBLE,
                     EchoMuseRuntime.state.value.nightDimEnabled)
                 delay(1000L)
