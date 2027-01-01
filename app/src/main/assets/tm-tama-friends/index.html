@@ -16,7 +16,21 @@
   #clockCard { left: 24px; top: 20px; min-width: 210px; }
   #clock { font-size: 58px; line-height: 1; font-weight: 300; letter-spacing: -2px; }
   #date { margin-top: 6px; font-size: 19px; }
-  #weather { right: 24px; top: 20px; width: 350px; font-size: 19px; line-height: 1.45; text-align: right; white-space: nowrap; }
+  #weather { left: 306px; right: 24px; top: 20px; padding: 10px 14px; display: flex; align-items: center; gap: 6px; line-height: 1.25; white-space: nowrap; }
+  #weather .now { flex: 0 0 140px; font-size: 17px; }
+  #weather .now b { display: block; font-size: 34px; font-weight: 300; line-height: 1.1; }
+  .day { flex: 1; min-width: 0; text-align: center; font-size: 16px; line-height: 1.25; white-space: nowrap; }
+  .day i { display: block; font-style: normal; font-size: 26px; line-height: 1.2; }
+  .lo { color: #a9c8ff; }
+  .sat { color: #9cc4ff; }
+  .sun { color: #ffaaa5; }
+  #week { display: none; left: 24px; right: 24px; top: 20px; height: 275px; padding: 16px 14px; gap: 4px; background: rgba(9,18,42,.88); }
+  #week.open { display: flex; }
+  #week .day { font-size: 21px; line-height: 1.4; }
+  #week .day i { font-size: 44px; }
+  #week .kind { display: block; font-size: 17px; }
+  #week .hi { font-size: 27px; }
+  #week .lo { font-size: 23px; }
   #kohaku { position: absolute; left: 18px; bottom: 8px; width: 150px; height: 150px; object-fit: contain; filter: drop-shadow(0 8px 12px rgba(0,0,0,.35)); animation: bounce 1.2s ease-in-out infinite; transform-origin: 50% 90%; }
   @keyframes bounce { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-13px) rotate(1deg); } }
   .note { position: absolute; color: rgba(255,255,255,.9); font-size: 34px; text-shadow: 0 2px 10px rgba(0,0,0,.35); animation: rise 3.6s ease-in infinite; pointer-events: none; }
@@ -24,6 +38,7 @@
   #bubble { position: absolute; left: 142px; bottom: 118px; max-width: 280px; padding: 10px 16px; border-radius: 20px; background: rgba(255,255,255,.94); color: #24304d; font-size: 20px; font-weight: 700; opacity: 0; transform: translateY(8px); transition: .25s; pointer-events: none; }
   #bubble.show { opacity: 1; transform: translateY(0); }
   body.night #clockCard, body.night #weather { background: rgba(5,10,30,.66); }
+  body.night #week { background: rgba(5,10,30,.88); }
   body.calm #scene, body.calm #kohaku { animation-play-state: paused; }
 </style>
 </head>
@@ -32,6 +47,7 @@
 <div id="sceneWrap"><img id="scene" alt="TMタマフレンズ"></div>
 <div id="clockCard" class="card"><div id="clock">--:--</div><div id="date"></div></div>
 <div id="weather" class="card">長野市<br>天気を取得中…</div>
+<div id="week" class="card"></div>
 <img id="kohaku" src="kohaku.png" alt="琥珀">
 <div id="bubble">いっしょに聴こう♪</div>
 <script>
@@ -40,6 +56,7 @@ const backdrop = document.getElementById('backdrop');
 const clock = document.getElementById('clock');
 const date = document.getElementById('date');
 const weather = document.getElementById('weather');
+const week = document.getElementById('week');
 const bubble = document.getElementById('bubble');
 const kohaku = document.getElementById('kohaku');
 let bubbleTimer;
@@ -53,37 +70,111 @@ function updateSceneAndClock() {
   if (!scene.src.endsWith(src)) { scene.src = src; backdrop.src = src; }
   document.body.classList.toggle('night', !isDay);
   clock.textContent = now.toLocaleTimeString('ja-JP', {hour:'2-digit', minute:'2-digit', hour12:false});
-  date.textContent = now.toLocaleDateString('ja-JP', {month:'long', day:'numeric', weekday:'long'});
+  const dateText = now.toLocaleDateString('ja-JP', {month:'long', day:'numeric', weekday:'long'});
+  if (date.textContent !== dateText) {
+    date.textContent = dateText;
+    renderWeather();
+  }
 }
 
-function weatherText(code) {
-  if (code === 0) return '晴れ';
-  if ([1,2].includes(code)) return '晴れ時々くもり';
-  if (code === 3) return 'くもり';
-  if ([45,48].includes(code)) return '霧';
-  if ([51,53,55,56,57].includes(code)) return '霧雨';
-  if ([61,63,65,66,67,80,81,82].includes(code)) return '雨';
-  if ([71,73,75,77,85,86].includes(code)) return '雪';
-  if ([95,96,99].includes(code)) return '雷雨';
-  return '天気';
+function weatherKind(code) {
+  if (code === 0) return ['晴れ', '☀️'];
+  if ([1,2].includes(code)) return ['晴れ時々くもり', '🌤️'];
+  if (code === 3) return ['くもり', '☁️'];
+  if ([45,48].includes(code)) return ['霧', '🌫️'];
+  if ([51,53,55,56,57].includes(code)) return ['霧雨', '🌦️'];
+  if ([61,63,65,66,67,80,81,82].includes(code)) return ['雨', '🌧️'];
+  if ([71,73,75,77,85,86].includes(code)) return ['雪', '❄️'];
+  if ([95,96,99].includes(code)) return ['雷雨', '⛈️'];
+  return ['天気', '🌡️'];
 }
 
 const WEATHER_INTERVAL_MS = 60 * 60 * 1000;
 const WEATHER_RETRY_MS = 5 * 60 * 1000;
 
+let forecast = null;
+let weekTimer;
+const WEEK_OPEN_MS = 15 * 1000;
+
+// Math.round(null) is 0, so reject anything that is not a finite number first.
+function num(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('bad value');
+  return v;
+}
+
+function closeWeek() {
+  clearTimeout(weekTimer);
+  week.classList.remove('open');
+}
+
+function dayParts(ymd) {
+  // Split the string instead of using Date parsing, which would shift by time zone.
+  const [y, m, d] = ymd.split('-').map(Number);
+  return { m, d, wd: new Date(y, m - 1, d).getDay() };
+}
+
+function renderWeather() {
+  if (!forecast) return;
+  const n = new Date();
+  const pad = (v) => String(v).padStart(2, '0');
+  const today = `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
+  const days = forecast.days.filter((day) => day.date >= today);
+  if (days.length === 0) {
+    forecast = null;
+    closeWeek();
+    weather.innerHTML = '長野市<br>天気を取得できません';
+    return;
+  }
+  const cell = (day, full) => {
+    const { m, d, wd } = dayParts(day.date);
+    const [text, icon] = weatherKind(day.code);
+    const cls = wd === 6 ? 'sat' : wd === 0 ? 'sun' : '';
+    const label = day.date === today ? '今日' : '日月火水木金土'[wd];
+    const rain = day.rain === null ? '–' : day.rain;
+    return `<div class="day"><span class="${cls}">${label}</span>` +
+      (full ? `<br>${m}/${d}<i>${icon}</i><span class="kind">${text}</span><span class="hi">${day.high}°</span><br><span class="lo">${day.low}°</span><br>☔${rain}%`
+            : `<i>${icon}</i>${day.high}°<span class="lo"> ${day.low}°</span>`) + '</div>';
+  };
+  const [nowText] = weatherKind(forecast.code);
+  weather.innerHTML = `<div class="now">長野市<b>${forecast.temp}°</b>${nowText}</div>` +
+    days.slice(0, 5).map((day) => cell(day, false)).join('');
+  week.innerHTML = days.map((day) => cell(day, true)).join('');
+}
+
+function toggleWeek(e) {
+  e.stopPropagation();
+  if (week.classList.contains('open')) { closeWeek(); return; }
+  if (!forecast) return;
+  week.classList.add('open');
+  weekTimer = setTimeout(closeWeek, WEEK_OPEN_MS);
+}
+
 async function updateWeather() {
   let next = WEATHER_RETRY_MS;
   try {
-    const url = 'https://api.open-meteo.com/v1/forecast?latitude=36.6485&longitude=138.1942&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo&forecast_days=1';
+    const url = 'https://api.open-meteo.com/v1/forecast?latitude=36.6485&longitude=138.1942&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTokyo&forecast_days=7';
     // Abort after 30s so a hung request fails and the next update is still scheduled.
     const data = await (await fetch(url, { signal: AbortSignal.timeout(30000) })).json();
-    const temp = Math.round(data.current.temperature_2m);
-    const high = Math.round(data.daily.temperature_2m_max[0]);
-    const low = Math.round(data.daily.temperature_2m_min[0]);
-    const rain = data.daily.precipitation_probability_max[0];
-    weather.innerHTML = `長野市 ${weatherText(data.current.weather_code)} ${temp}℃<br>最高 ${high}℃ / 最低 ${low}℃・降水 ${rain}%`;
+    const daily = data.daily;
+    if (!Array.isArray(daily.time) || daily.time.length === 0) throw new Error('no days');
+    const days = daily.time.map((date, i) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('bad date');
+      const rain = daily.precipitation_probability_max?.[i];
+      return {
+        date,
+        code: num(daily.weather_code[i]),
+        high: Math.round(num(daily.temperature_2m_max[i])),
+        low: Math.round(num(daily.temperature_2m_min[i])),
+        rain: typeof rain === 'number' && Number.isFinite(rain) ? Math.round(rain) : null
+      };
+    });
+    forecast = { temp: Math.round(num(data.current.temperature_2m)), code: num(data.current.weather_code), days };
+    renderWeather();
+    if (!forecast) throw new Error('no days left');
     next = WEATHER_INTERVAL_MS;
   } catch (_) {
+    forecast = null;
+    closeWeek();
     weather.innerHTML = '長野市<br>天気を取得できません';
   }
   setTimeout(updateWeather, next);
@@ -120,6 +211,8 @@ window.setCalm = (on) => {
 };
 
 document.body.addEventListener('click', encore);
+weather.addEventListener('click', toggleWeek);
+week.addEventListener('click', toggleWeek);
 updateSceneAndClock();
 updateWeather();
 setInterval(updateSceneAndClock, 1000);
