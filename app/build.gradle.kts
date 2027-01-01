@@ -109,6 +109,7 @@ dependencies {
     implementation("com.google.code.gson:gson:2.15.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.dmfs:lib-recur:0.17.1")
     implementation("com.github.nuitsjp.muse-gadget-android:media-rtc:$museGadgetSdkVersion")
     implementation("com.github.nuitsjp.muse-gadget-android:wakeword:$museGadgetSdkVersion")
 

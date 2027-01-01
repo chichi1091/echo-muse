@@ -62,11 +62,13 @@ import jp.nuits.echomuse.service.EchoMuseService
 import jp.nuits.echomuse.service.EchoMuseUiState
 import jp.nuits.echomuse.service.ErrorSeverity
 import jp.nuits.echomuse.service.MediaAccessService
+import jp.nuits.echomuse.service.ScheduleSnapshot
 import jp.nuits.echomuse.service.ScreenStage
 import jp.nuits.echomuse.service.Turn
 import jp.nuits.echomuse.service.callTurn
 import jp.nuits.muse.protocol.AvatarAssets
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -115,6 +117,7 @@ class MainActivity : Activity() {
     private var loadedStillBitmap: Bitmap? = null
     private var tmFriendsWebView: WebView? = null
     private var tmFriendsCalmSent: Boolean? = null
+    private var scheduleSent: ScheduleSnapshot? = null
     private var faceJob: Job? = null
     private lateinit var callAvatarVideo: TextureView
     private var clipPlayer: MediaPlayer? = null
@@ -163,6 +166,7 @@ class MainActivity : Activity() {
         clockJob = uiScope.launch {
             while (isActive) {
                 updateClockText()
+                shiftNoticeForSchedule(EchoMuseRuntime.state.value.schedule)
                 EchoMuseRuntime.applyAutoNightDim(LocalDateTime.now().hour)
                 walk.tick(standbyContainer.isShown && tmFriendsContainer.visibility != View.VISIBLE && hasWindowFocus() && !settings.isOpen && !voiceFlow.isOpen,
                     EchoMuseRuntime.state.value.nightDimEnabled)
@@ -594,6 +598,7 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     setTmFriendsCalm(EchoMuseRuntime.state.value.nightDimEnabled, force = true)
+                    sendSchedule(EchoMuseRuntime.state.value.schedule, force = true)
                 }
             }
             loadUrl("file:///android_asset/tm-tama-friends/index.html")
@@ -849,6 +854,8 @@ class MainActivity : Activity() {
             tmFriendsNotice.visibility = if (tmNotice.isEmpty()) View.GONE else View.VISIBLE
         }
         setTmFriendsCalm(st.nightDimEnabled)
+        sendSchedule(st.schedule)
+        shiftNoticeForSchedule(st.schedule)
         for (button in listOf(standbyNightBtn, tmFriendsNightBtn)) {
             if (button.tag != st.nightDimEnabled) {
                 button.tag = st.nightDimEnabled
@@ -1104,6 +1111,19 @@ class MainActivity : Activity() {
         if (!force && tmFriendsCalmSent == on) return
         tmFriendsCalmSent = on
         tmFriendsWebView?.evaluateJavascript("window.setCalm?.($on)", null)
+    }
+
+    private fun sendSchedule(schedule: ScheduleSnapshot, force: Boolean = false) {
+        if (!force && scheduleSent == schedule) return
+        scheduleSent = schedule
+        tmFriendsWebView?.evaluateJavascript("window.setSchedule?.(${schedule.toJson()})", null)
+    }
+
+    // The page draws the schedule where the notice normally sits, so the notice moves up one row.
+    private fun shiftNoticeForSchedule(schedule: ScheduleSnapshot) {
+        if (!::tmFriendsNotice.isInitialized) return
+        val shift = if (schedule.frameVisible(System.currentTimeMillis(), ZoneId.systemDefault())) -60f else 0f
+        if (tmFriendsNotice.translationY != shift) tmFriendsNotice.translationY = shift
     }
 
     private fun releaseClip() {

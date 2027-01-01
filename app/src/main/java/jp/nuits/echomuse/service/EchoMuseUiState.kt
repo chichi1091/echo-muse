@@ -75,6 +75,7 @@ data class EchoMuseUiState(
     val nightDimEnabled: Boolean = false,
     val autoNight: Boolean? = null,
     val tmFriendsSelected: Boolean = false,
+    val schedule: ScheduleSnapshot = ScheduleSnapshot.NONE,
     val callLimitMinutes: Int = 5,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),

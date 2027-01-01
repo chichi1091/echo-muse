@@ -19,6 +19,7 @@ The Muse Gadget protocol (BLE Community Pairing v5, the `Noise_XX_25519_AESGCM_S
 | `app/src/main/java/jp/nuits/echomuse/ui/` | UI and navigation for the Echo Show 5's 960×480 landscape touchscreen (signal rings around Muse, a two-column layout, burn-in prevention motion, night dimming mode, `SettingsView` for the settings, `VoiceFlow` for naming and recording, `CallView`, `TurnOrb` for whose turn it is to speak, and `WakeScoreChartView`) |
 | `scripts/set-sdk-token.ps1` | Helper script that registers an SDK token (`mgst_...`) and opens BLE pairing from a PC over ADB |
 | `scripts/set-sdk-token.sh` | macOS version of the same helper; reads the token from the clipboard so it does not end up in the shell history |
+| `scripts/set-calendar-url.sh` | macOS helper that registers (or with `--clear` removes) the Google Calendar secret iCal URLs on the clipboard; the URLs are not printed or passed as arguments |
 | `scripts/tag-version.ps1` | Maintainer script that verifies `appVersion` in `app/build.gradle.kts` on `main` and creates an annotated `vX.Y.Z` Git tag (with optional Dev Notes URLs) |
 | `scripts/gpio-privacy-button.kl` | Key layout definition (`/system/usr/keylayout/gpio-privacy-button.kl`) that maps the microphone mute button on top of the device (`gpio-privacy-button` / `key 116`) to `WAKEUP`, preventing `Generic.kl` from assigning it to `POWER` (screen off and lock) |
 
@@ -178,6 +179,18 @@ adb shell am broadcast -n jp.nuits.echomuse/.service.AdminCommandReceiver -a jp.
 - The ID applies to one call only and is not carried over to the next. If you specify an empty string, no call is made. Admin operations require the existing `android.permission.DUMP` permission.
 - Once the start request has been sent, the call is not retried even if there is no ready response. If the end of the call cannot be confirmed, wake-word listening is paused and only the end notification is resent, using the same pairing and VM. If the end still cannot be confirmed and listening does not resume, make sure the call has ended and then re-enable the wake word.
 - To test this, ask a question in the target chat, start the call, and ask a follow-up question in the same chat afterward. Also check that nothing has leaked into the main chat or other chats. A successful call command only means that the start request was accepted. Confirm the connection and chat destination on the device.
+
+## Showing your schedule on the TM Tama Friends screen
+
+The TM Tama Friends screen can show upcoming events from Google Calendar. The Echo Show 5 has no Google account, so the app reads each calendar's "Secret address in iCal format" instead.
+
+1. In Google Calendar on the web, open Settings, select the calendar, and copy the "Secret address in iCal format" (it ends in `basic.ics`). Put up to 5 such URLs on the clipboard, one per line.
+2. With the device connected over ADB, run `./scripts/set-calendar-url.sh`. Each run replaces all registered URLs. The URLs are validated on the Mac, read from the clipboard (not from arguments), and are never printed. They are written to the app's private storage with `adb shell run-as`, so **this requires a debug build of Echo Muse** (the APK from `assembleDebug`; `run-as` does not work with release builds). A plain broadcast then tells the app to read them, so the URLs never appear in a broadcast, `dumpsys`, or logcat.
+3. The next one or two unfinished events of today and tomorrow appear at the bottom of the screen. Tap them to see a list for today and tomorrow (tap again, or wait 20 seconds, to close it). Calendars refresh every 15 minutes (5 minutes after a failure). If a calendar cannot be refreshed for 3 hours, its events are hidden, and the screen says so once no calendar is left.
+
+To stop showing the schedule, run `./scripts/set-calendar-url.sh --clear`. Do this before you stop using the feature, because the URLs stay on the device until removed.
+
+Anyone who has a secret URL can read that calendar. If a URL may have leaked, open the calendar's settings in Google Calendar and use "Reset" next to the secret address in iCal format, which invalidates the old URL. Then register the new one. The URLs are stored only in the app's private storage (`allowBackup` is off), and event titles are never logged or sent to Muse.
 
 ## Controlling volume, brightness, and music apps
 
