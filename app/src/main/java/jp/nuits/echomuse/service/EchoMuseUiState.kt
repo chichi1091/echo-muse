@@ -2,6 +2,9 @@ package jp.nuits.echomuse.service
 
 import jp.nuits.muse.protocol.AvatarAssets
 
+private const val NIGHT_START_HOUR = 22
+private const val NIGHT_END_HOUR = 7
+
 enum class ScreenStage {
     SETUP,
     STANDBY,
@@ -59,6 +62,7 @@ data class EchoMuseUiState(
     val hangupSeconds: Int = 0,
     val pinnedNotice: String = "",
     val nightDimEnabled: Boolean = false,
+    val autoNight: Boolean? = null,
     val tmFriendsSelected: Boolean = false,
     val videoCallEnabled: Boolean = false,
     val avatarAssets: AvatarAssets = AvatarAssets(),
@@ -71,6 +75,12 @@ data class EchoMuseUiState(
     val setupOverrideStep: Int? = null,
     val postHangupGuardUntilElapsedMs: Long = 0L,
 ) {
+    internal fun withAutoNightDim(hour: Int): EchoMuseUiState {
+        val night = hour >= NIGHT_START_HOUR || hour < NIGHT_END_HOUR
+        // Manual toggles only change nightDimEnabled, so they last until the next boundary.
+        return if (autoNight == night) this else copy(autoNight = night, nightDimEnabled = night)
+    }
+
     internal fun observeVm(owner: String, vmId: String, suspended: Boolean): EchoMuseUiState {
         if (!isPaired || pairedOwnerKey != owner || linkConnected) return this
         // Keep the notice until the control link registers, even if the VM is already starting.
