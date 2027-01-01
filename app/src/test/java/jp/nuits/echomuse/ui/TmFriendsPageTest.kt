@@ -34,4 +34,20 @@ class TmFriendsPageTest {
         assertTrue(has("""AbortSignal\.timeout\(\s*(30000|30\s*\*\s*1000)\s*\)"""))
         assertFalse(has("""setInterval\(\s*updateWeather\b"""))
     }
+
+    @Test fun weekForecastFetchesSevenDaysWithDailyWeatherCode() {
+        assertTrue(has("""forecast_days\s*=\s*7\b"""))
+        assertTrue(has("""daily\s*=\s*[^&'"\s]*weather_code\b"""))
+    }
+
+    @Test fun normalViewShowsOnlyFirstFiveDays() {
+        assertTrue(has("""slice\(\s*0\s*,\s*5\s*\)"""))
+    }
+
+    @Test fun weekViewClosesAfter15SecondsAndTapDoesNotPropagate() {
+        val literal = has("""setTimeout\(\s*\w+\s*,\s*(15000|15\s*\*\s*1000)\s*\)""")
+        val viaConst = has("""setTimeout\(\s*\w+\s*,\s*WEEK_OPEN_MS\s*\)""") && has("""WEEK_OPEN_MS\s*=\s*(15000|15\s*\*\s*1000)\b""")
+        assertTrue(literal || viaConst)
+        assertTrue(has("""stopPropagation\(\s*\)"""))
+    }
 }
