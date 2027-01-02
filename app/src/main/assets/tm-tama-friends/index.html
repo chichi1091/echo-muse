@@ -56,7 +56,7 @@
   @keyframes bounce { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-13px) rotate(1deg); } }
   .note { position: absolute; color: rgba(255,255,255,.9); font-size: 34px; text-shadow: 0 2px 10px rgba(0,0,0,.35); animation: rise 3.6s ease-in infinite; pointer-events: none; }
   @keyframes rise { 0% { transform: translateY(24px) rotate(-8deg); opacity: 0; } 18% { opacity: .95; } 100% { transform: translateY(-150px) rotate(12deg); opacity: 0; } }
-  #bubble { position: absolute; left: 142px; bottom: 118px; max-width: 280px; padding: 10px 16px; border-radius: 20px; background: rgba(255,255,255,.94); color: #24304d; font-size: 20px; font-weight: 700; opacity: 0; transform: translateY(8px); transition: .25s; pointer-events: none; }
+  #bubble { position: absolute; left: 142px; bottom: 118px; max-width: 280px; padding: 10px 16px; border-radius: 20px; background: rgba(255,255,255,.94); color: #24304d; font-size: 20px; font-weight: 700; opacity: 0; transform: translateY(8px); transition: opacity .25s, transform .25s; pointer-events: none; }
   #bubble.show { opacity: 1; transform: translateY(0); }
   body.night #clockCard, body.night #weather { background: rgba(5,10,30,.66); }
   body.night #week { background: rgba(5,10,30,.88); }
@@ -418,12 +418,12 @@ function toggleAgenda(e) {
   agendaTimer = setTimeout(closeAgenda, AGENDA_OPEN_MS);
 }
 
-function addNote(x, delay = 0, encore = false) {
+function addNote(x, delay = 0, encore = false, bottom = null) {
   const note = document.createElement('div');
   note.className = 'note';
   note.textContent = ['♪','♫','♩'][Math.floor(Math.random() * 3)];
   note.style.left = x + '%';
-  note.style.bottom = (encore ? 28 : 24) + '%';
+  note.style.bottom = bottom || ((encore ? 28 : 24) + '%');
   note.style.animationDelay = delay + 's';
   note.style.fontSize = (encore ? 42 : 32) + 'px';
   document.body.appendChild(note);
@@ -444,11 +444,89 @@ function encore() {
     { transform: 'translateY(-34px) scale(1.06)' },
     { transform: 'translateY(0) scale(1)' }
   ], { duration: 650, easing: 'ease-out' });
-  const lines = bubbleLines(new Date().getHours());
-  bubble.textContent = lines[Math.floor(Math.random() * lines.length)];
-  bubble.classList.add('show');
+  say(bubbleLines(new Date().getHours()), null);
+}
+
+// Picture box: #scene's contained, centred size, in px (the breathing offset is ignored).
+function pictureBox() {
+  const w = Math.min(innerWidth, innerHeight * 2288 / 1088);
+  const h = w * 1088 / 2288;
+  return { x0: (innerWidth - w) / 2, y0: (innerHeight - h) / 2, w, h };
+}
+
+// Positions are % of the picture. box = [left, top, right, bottom] of the person in the painting;
+// bubble.y is the top edge, align 0 = x is the left edge, .5 = centre, 1 = x is the right edge.
+const CHARACTERS = {
+  guitar: {
+    lines: ['ジャーン♪', 'ギター、まかせて！', 'いいフレーズ♪'],
+    notes: [[-8, 0], [-3, 0], [3, 0], [8, 0]],
+    day: { box: [18.5, 40, 37, 92], bubble: { x: 23.5, y: 34, align: .5 } },
+    night: { box: [26, 25, 42, 68], bubble: { x: 27, y: 36, align: 1 } },
+  },
+  vocal: {
+    lines: ['ラララ〜♪', 'いっしょに歌おう！', 'マイクチェック、OK！'],
+    notes: [[0, 0], [-2, .35], [2, .7], [0, 1.05]],
+    day: { box: [42.5, 46, 60, 91], bubble: { x: 50.2, y: 31.5, align: .5 } },
+    night: { box: [44, 32, 58, 74], bubble: { x: 50.5, y: 74.5, align: .5 } },
+  },
+  keys: {
+    lines: ['ポロロン♪', 'この音、どうかな？', 'キーボード、いくよ♪'],
+    notes: [[-9, 0], [-4.5, .1], [0, .2], [4.5, .3], [9, .4]],
+    day: { box: [67, 38, 92, 92], bubble: { x: 78, y: 33, align: 1 } },
+    night: { box: [59, 32, 77, 76], bubble: { x: 76.5, y: 36, align: 0 } },
+  },
+};
+
+// Shows one of lines. With pos it is placed over the picture; with null it sits beside kohaku.
+function say(lines, pos) {
   clearTimeout(bubbleTimer);
+  bubble.textContent = lines[Math.floor(Math.random() * lines.length)];
+  if (!pos) {
+    bubble.style.left = bubble.style.top = bubble.style.bottom = '';
+  } else {
+    // Measure at the top-left first, so the old position does not narrow the text.
+    bubble.style.left = bubble.style.top = '0px';
+    bubble.style.bottom = 'auto';
+    const b = pictureBox();
+    const w = bubble.offsetWidth, h = bubble.offsetHeight;
+    const left = b.x0 + b.w * pos.x / 100 - w * pos.align;
+    const top = b.y0 + b.h * pos.y / 100;
+    bubble.style.left = Math.min(Math.max(left, 8), innerWidth - w - 8) + 'px';
+    bubble.style.top = Math.min(Math.max(top, 8), innerHeight - h - 8) + 'px';
+  }
+  bubble.classList.add('show');
   bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2400);
+}
+
+function react(name) {
+  const c = CHARACTERS[name];
+  const place = c[document.body.classList.contains('night') ? 'night' : 'day'];
+  const b = pictureBox();
+  const [left, top, right, low] = place.box;
+  const centre = (left + right) / 2;
+  // Notes start at the instrument (middle of the box), so they fade before the weather text.
+  const bottom = (innerHeight - b.y0 - b.h * (top + low) / 200) + 'px';
+  for (const [dx, delay] of c.notes) {
+    addNote((b.x0 + b.w * (centre + dx) / 100) / innerWidth * 100, delay, true, bottom);
+  }
+  say(c.lines, place.bubble);
+}
+
+// Which person (if any) is at (px, py), in % of the picture.
+function characterAt(px, py, night) {
+  for (const name of Object.keys(CHARACTERS)) {
+    const [left, top, right, bottom] = CHARACTERS[name][night ? 'night' : 'day'].box;
+    if (px >= left && px <= right && py >= top && py <= bottom) return name;
+  }
+  return '';
+}
+
+function onTap(e) {
+  // Cards and kohaku keep the plain encore.
+  if (e.target.closest('.card, #kohaku')) { encore(); return; }
+  const b = pictureBox();
+  const name = characterAt((e.clientX - b.x0) / b.w * 100, (e.clientY - b.y0) / b.h * 100, document.body.classList.contains('night'));
+  if (name) react(name); else encore();
 }
 
 window.setCalm = (on) => {
@@ -456,7 +534,7 @@ window.setCalm = (on) => {
   document.body.classList.toggle('calm', calm);
 };
 
-document.body.addEventListener('click', encore);
+document.body.addEventListener('click', onTap);
 weather.addEventListener('click', toggleWeek);
 week.addEventListener('click', toggleWeek);
 upNext.addEventListener('click', toggleAgenda);
