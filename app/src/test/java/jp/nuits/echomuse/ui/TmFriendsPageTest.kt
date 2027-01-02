@@ -57,4 +57,29 @@ class TmFriendsPageTest {
         assertTrue(has("""window\.setSchedule\s*=""") && has("""AGENDA_OPEN_MS\s*=\s*20\s*\*\s*1000\b"""))
         assertTrue(has("""setTimeout\(\s*closeAgenda\s*,\s*AGENDA_OPEN_MS\s*\)"""))
     }
+
+    @Test fun weatherCodesMapToWindowEffectKinds() {
+        val fn = html.substringAfter("function weatherFx(code) {").substringBefore("\n}")
+        fun kindOf(code: Int) = Regex("""\[([\d,\s]+)]\.includes\(code\)\) return '(\w+)'""").findAll(fn)
+            .firstOrNull { m -> m.groupValues[1].split(',').map { it.trim().toInt() }.contains(code) }?.groupValues?.get(2) ?: ""
+        listOf(51, 53, 55, 56, 57).forEach { assertEquals("drizzle", kindOf(it)) }
+        listOf(61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99).forEach { assertEquals("rain", kindOf(it)) }
+        listOf(71, 73, 75, 77, 85, 86).forEach { assertEquals("snow", kindOf(it)) }
+        listOf(0, 1, 2, 3, 45, 48, 999).forEach { assertEquals("", kindOf(it)) }
+    }
+
+    @Test fun windowOverlayHidesWhenCalmOrWithoutEffectAndIgnoresTaps() {
+        assertTrue(has("""body\.calm\s+\.fall\s*\{[^}]*display\s*:\s*none"""))
+        assertTrue(has("""#outside\s*\{[^}]*display\s*:\s*none"""))
+        assertTrue(has("""#outside\[data-fx\]\s*\{[^}]*display\s*:\s*block"""))
+        assertTrue(has("""#outside\s*\{[^}]*pointer-events\s*:\s*none"""))
+        assertTrue(has("""body\.night\s+#outside\s*\{[^}]*clip-path\s*:\s*polygon\("""))
+        assertFalse(has("""#outside[^{]*\{[^}]*(steps|backdrop-filter|transition)"""))
+    }
+
+    @Test fun failedOrEmptyForecastClearsWindowEffect() {
+        val nulls = Regex("""(?<!let )forecast = null;""").findAll(html).count()
+        val cleared = Regex("""forecast = null;\s*closeWeek\(\);\s*setWeatherFx\(''\);""").findAll(html).count()
+        assertTrue(nulls > 0 && nulls == cleared)
+    }
 }
