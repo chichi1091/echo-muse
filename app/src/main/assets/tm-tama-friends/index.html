@@ -430,6 +430,13 @@ function addNote(x, delay = 0, encore = false) {
   setTimeout(() => note.remove(), 4200 + delay * 1000);
 }
 
+function bubbleLines(hour) {
+  if (hour >= 5 && hour < 10) return ['おはよう！', '朝の一曲、いくよ♪', '今日もいい日になりそう♪'];
+  if (hour >= 10 && hour < 17) return ['いっしょに聴こう♪', 'アンコール！', 'いい音だね♪'];
+  if (hour >= 17 && hour < 22) return ['おかえり！', '今日もおつかれさま♪', '夜のライブ、はじまるよ♪'];
+  return ['おやすみ♪', 'いい夢みてね♪', 'そろそろ寝る時間だよ'];
+}
+
 function encore() {
   [34,43,52,61,70].forEach((x, i) => addNote(x, i * .12, true));
   kohaku.animate([
@@ -437,7 +444,8 @@ function encore() {
     { transform: 'translateY(-34px) scale(1.06)' },
     { transform: 'translateY(0) scale(1)' }
   ], { duration: 650, easing: 'ease-out' });
-  bubble.textContent = ['いっしょに聴こう♪','アンコール！','いい音だね♪'][Math.floor(Math.random() * 3)];
+  const lines = bubbleLines(new Date().getHours());
+  bubble.textContent = lines[Math.floor(Math.random() * lines.length)];
   bubble.classList.add('show');
   clearTimeout(bubbleTimer);
   bubbleTimer = setTimeout(() => bubble.classList.remove('show'), 2400);
