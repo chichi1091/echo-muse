@@ -82,4 +82,17 @@ class TmFriendsPageTest {
         val cleared = Regex("""forecast = null;\s*closeWeek\(\);\s*setWeatherFx\(''\);""").findAll(html).count()
         assertTrue(nulls > 0 && nulls == cleared)
     }
+
+    @Test fun bubbleLinesFollowTheTimeOfDay() {
+        val fn = html.substringAfter("function bubbleLines(hour) {").substringBefore("\n}")
+        val bands = Regex("""if \(hour >= (\d+) && hour < (\d+)\) return \['([^']+)'""").findAll(fn)
+            .map { Triple(it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3]) }.toList()
+        val fallback = Regex("""\n  return \['([^']+)'""").find(fn)!!.groupValues[1]
+        fun first(hour: Int) = bands.firstOrNull { hour >= it.first && hour < it.second }?.third ?: fallback
+        for (hour in 0..23) {
+            val expected = when (hour) { in 5..9 -> "おはよう！"; in 10..16 -> "いっしょに聴こう♪"; in 17..21 -> "おかえり！"; else -> "おやすみ♪" }
+            assertEquals("hour $hour", expected, first(hour))
+        }
+        assertTrue(has("""bubbleLines\(new Date\(\)\.getHours\(\)\)""") && has("""bubble\.textContent\s*=\s*lines\["""))
+    }
 }
