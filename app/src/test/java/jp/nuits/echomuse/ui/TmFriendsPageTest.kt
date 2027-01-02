@@ -143,4 +143,19 @@ class TmFriendsPageTest {
         assertTrue(has("""#kohaku\s*\{[^}]*animation\s*:\s*bounce"""))
         assertFalse(has("""#kohakuJump\s*\{[^}]*animation"""))
     }
+
+    @Test fun statsPanelUsesTextContentAndClosesInOnePlace() {
+        val section = html.substringAfter("// Device stats from the app").substringBefore("function addNote")
+        assertFalse(section.contains("innerHTML"))
+        assertTrue(has("""STATS_OPEN_MS\s*=\s*20\s*\*\s*1000\b"""))
+        val close = section.substringAfter("function closeStats").substringBefore("\n}")
+        assertTrue(close.contains("clearInterval") && close.contains("clearTimeout"))
+        assertTrue(html.contains("clockCard.addEventListener('click', toggleStats)"))
+    }
+
+    @Test fun clockTapNoLongerReachesTheKohakuReaction() {
+        assertTrue(section("function toggleStats").contains("e.stopPropagation()"))
+    }
+
+    private fun section(start: String) = html.substringAfter(start).substringBefore("\n}")
 }
