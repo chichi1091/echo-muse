@@ -40,10 +40,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.TextView
 import jp.nuits.echomuse.service.ChatTargets
+import jp.nuits.echomuse.service.StatsBridge
+import jp.nuits.echomuse.service.deviceStatsReader
+import jp.nuits.echomuse.service.isAppPage
 import java.io.File
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -596,11 +600,17 @@ class MainActivity : Activity() {
             settings.useWideViewPort = true
             setBackgroundColor(0xFF10172E.toInt())
             webViewClient = object : WebViewClient() {
+                // Only the bundled page may load; anything else is blocked.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    !isAppPage(request.url.toString())
+
                 override fun onPageFinished(view: WebView, url: String?) {
                     setTmFriendsCalm(EchoMuseRuntime.state.value.nightDimEnabled, force = true)
                     sendSchedule(EchoMuseRuntime.state.value.schedule, force = true)
                 }
             }
+            // Must be added before loadUrl so the page sees it from its first script.
+            addJavascriptInterface(StatsBridge(deviceStatsReader(context)), "EchoDevice")
             loadUrl("file:///android_asset/tm-tama-friends/index.html")
         }
         tmFriendsWebView = webView

@@ -41,6 +41,14 @@
   #week .kind { display: block; font-size: 13px; }
   #week .hi { font-size: 27px; }
   #week .lo { font-size: 23px; }
+  #stats { display: none; z-index: 1; left: 24px; right: 24px; top: 20px; height: 275px; padding: 16px; gap: 12px; background: rgba(9,18,42,.97); }
+  #stats.open { display: flex; }
+  .stat { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+  .stat .label { font-size: 18px; color: #a9c8ff; }
+  .stat .value { margin: 6px 0 12px; font-size: 46px; line-height: 1.15; font-weight: 300; }
+  .stat .bar { height: 10px; border-radius: 5px; background: rgba(255,255,255,.2); overflow: hidden; }
+  .stat .bar i { display: block; width: 0; height: 100%; border-radius: 5px; background: #a9c8ff; }
+  .stat .sub { margin-top: 10px; min-height: 18px; font-size: 14px; line-height: 18px; }
   /* Next events sit where the native notice normally is (real 254..718 x 413..467 = 209..589 x 339..383 here). */
   #upnext { display: none; left: 209px; width: 380px; bottom: 11px; height: 44px; padding: 3px 16px; flex-direction: column; justify-content: center; font-size: 15px; line-height: 19px; }
   #upnext.show { display: flex; }
@@ -62,6 +70,7 @@
   #bubble.show { opacity: 1; transform: translateY(0); }
   body.night #clockCard, body.night #weather { background: rgba(5,10,30,.66); }
   body.night #week { background: rgba(5,10,30,.88); }
+  body.night #stats { background: rgba(5,10,30,.97); }
   body.night #agenda { background: rgba(5,10,30,.97); }
   body.night #upnext { background: rgba(5,10,30,.66); }
   body.calm #scene, body.calm #kohaku { animation-play-state: paused; }
@@ -73,6 +82,7 @@
 <div id="clockCard" class="card"><div id="clock">--:--</div><div id="date"></div></div>
 <div id="weather" class="card">長野市<br>天気を取得中…</div>
 <div id="week" class="card"></div>
+<div id="stats" class="card"></div>
 <div id="upnext" class="card"></div>
 <div id="agenda" class="card"></div>
 <div id="kohakuJump"><img id="kohaku" src="kohaku.png" alt="琥珀"></div>
@@ -87,6 +97,8 @@ const weather = document.getElementById('weather');
 const week = document.getElementById('week');
 const upNext = document.getElementById('upnext');
 const agenda = document.getElementById('agenda');
+const stats = document.getElementById('stats');
+const clockCard = document.getElementById('clockCard');
 const bubble = document.getElementById('bubble');
 const kohakuJump = document.getElementById('kohakuJump');
 let bubbleTimer;
@@ -241,6 +253,7 @@ function toggleWeek(e) {
   if (week.classList.contains('open')) { closeWeek(); return; }
   if (!forecast) return;
   closeAgenda();
+  closeStats();
   week.classList.add('open');
   weekTimer = setTimeout(closeWeek, WEEK_OPEN_MS);
 }
@@ -414,10 +427,98 @@ function toggleAgenda(e) {
   if (agenda.classList.contains('open')) { closeAgenda(); return; }
   if (schedule.state !== 'ok' || !upNext.classList.contains('show')) return;
   closeWeek();
+  closeStats();
   agendaKey = '';
   agenda.classList.add('open');
   renderSchedule();
   agendaTimer = setTimeout(closeAgenda, AGENDA_OPEN_MS);
+}
+
+// Device stats from the app (EchoDevice.stats() returns JSON). Polled only while the panel is open.
+const STATS_OPEN_MS = 20 * 1000;
+const STATS_POLL_MS = 2 * 1000;
+const MB = 1024 * 1024;
+const GB = 1024 * 1024 * 1024;
+let statsPoll;
+let statsTimer;
+
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const clampPct = (v) => Math.max(0, Math.min(100, Math.round(v)));
+
+// Pure: s is the parsed JSON (or null) and the result is four {label, value, sub, pct}.
+function statsView(s) {
+  const item = (label, value = '—', sub = '', pct = null) => ({ label, value, sub, pct });
+  if (!s || typeof s !== 'object') return [item('CPU'), item('メモリ'), item('ディスク'), item('温度')];
+  const usage = (label, free, total, unit, digits) => {
+    if (!isNum(free) || !isNum(total) || total <= 0 || free < 0 || free > total) return item(label);
+    const pct = Math.round(100 * (total - free) / total);
+    const size = (v) => digits ? (v / unit).toFixed(digits) : String(Math.round(v / unit));
+    return item(label, `${pct}%`, `空き ${size(free)} ${digits ? 'GB' : 'MB'} / ${size(total)} ${digits ? 'GB' : 'MB'}`, pct);
+  };
+  let cpu = item('CPU');
+  if (s.cpuState === 'ok' && isNum(s.cpu)) {
+    const pct = clampPct(s.cpu);
+    cpu = item('CPU', `${pct}%`, '全体の使用率', pct);
+  } else if (s.cpuState === 'warming') {
+    cpu = item('CPU', '計測中', '全体の使用率');
+  }
+  const hasCpuTemp = isNum(s.cpuTemp);
+  const sub = isNum(s.skinTemp) ? `表面 ${Math.round(s.skinTemp)}℃` : '';
+  const temp = hasCpuTemp
+    ? item('温度', `${Math.round(s.cpuTemp)}℃`, sub, clampPct(s.cpuTemp))
+    : item('温度', '—', sub);
+  return [cpu, usage('メモリ', s.memFree, s.memTotal, MB, 0), usage('ディスク', s.diskFree, s.diskTotal, GB, 1), temp];
+}
+
+function readStats() {
+  try {
+    return JSON.parse(EchoDevice.stats());
+  } catch (_) {
+    return null;
+  }
+}
+
+function renderStats() {
+  const view = statsView(readStats());
+  view.forEach((v, i) => {
+    const el = stats.children[i];
+    el.querySelector('.label').textContent = v.label;
+    el.querySelector('.value').textContent = v.value;
+    el.querySelector('.sub').textContent = v.sub;
+    el.querySelector('.bar > i').style.width = v.pct === null ? '0' : `${v.pct}%`;
+  });
+}
+
+function closeStats() {
+  clearInterval(statsPoll);
+  clearTimeout(statsTimer);
+  stats.classList.remove('open');
+}
+
+for (let i = 0; i < 4; i++) {
+  const el = document.createElement('div');
+  el.className = 'stat';
+  for (const cls of ['label', 'value', 'sub']) {
+    const d = document.createElement('div');
+    d.className = cls;
+    el.appendChild(d);
+  }
+  const bar = document.createElement('div');
+  bar.className = 'bar';
+  bar.appendChild(document.createElement('i'));
+  el.insertBefore(bar, el.querySelector('.sub'));
+  stats.appendChild(el);
+}
+
+function toggleStats(e) {
+  e.stopPropagation();
+  if (stats.classList.contains('open')) { closeStats(); return; }
+  closeWeek();
+  closeAgenda();
+  stats.classList.add('open');
+  renderStats();
+  statsPoll = setInterval(renderStats, STATS_POLL_MS);
+  statsTimer = setTimeout(closeStats, STATS_OPEN_MS);
 }
 
 function addNote(x, delay = 0, encore = false, bottom = null) {
@@ -537,6 +638,8 @@ window.setCalm = (on) => {
 };
 
 document.body.addEventListener('click', onTap);
+clockCard.addEventListener('click', toggleStats);
+stats.addEventListener('click', toggleStats);
 weather.addEventListener('click', toggleWeek);
 week.addEventListener('click', toggleWeek);
 upNext.addEventListener('click', toggleAgenda);
