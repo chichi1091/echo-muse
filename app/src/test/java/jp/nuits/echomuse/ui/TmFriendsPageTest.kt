@@ -132,8 +132,15 @@ class TmFriendsPageTest {
     @Test fun cardTapsKeepEncoreAndOnlyEncoreMovesKohaku() {
         assertTrue(has("""closest\('\.card, #kohaku'\)"""))
         assertTrue(has("""document\.body\.addEventListener\('click', onTap\)"""))
-        assertEquals(1, Regex("""kohaku\.animate\(""").findAll(html).count())
-        assertTrue(html.substringAfter("function encore() {").substringBefore("\n}").contains("kohaku.animate("))
+        assertEquals(1, Regex("""kohakuJump\.animate\(""").findAll(html).count())
+        assertTrue(html.substringAfter("function encore() {").substringBefore("\n}").contains("kohakuJump.animate("))
         assertFalse(html.substringAfter("function react(name) {").substringBefore("\n}").contains("kohaku"))
+    }
+
+    @Test fun jumpMovesTheBoxSoTheEndlessBounceStaysOnTheCompositor() {
+        assertFalse(has("""\bkohaku\.animate\("""))
+        assertTrue(has("""<div id="kohakuJump"><img id="kohaku"[^>]*></div>"""))
+        assertTrue(has("""#kohaku\s*\{[^}]*animation\s*:\s*bounce"""))
+        assertFalse(has("""#kohakuJump\s*\{[^}]*animation"""))
     }
 }
