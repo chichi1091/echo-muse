@@ -1,5 +1,13 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
 import java.net.URI
 import java.security.MessageDigest
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.SimpleRemapper
 
 plugins {
     id("com.android.application")
@@ -101,6 +109,37 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// The SDK's Pcm16To24 is slow on 32-bit devices. Point the SDK's microphone capture at our
+// byte-identical FastPcm16To24 instead. Only applies while the SDK version matches the one this
+// was verified against (override with -PfastResamplerSdk=none to disable).
+abstract class FastResamplerFactory : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+        ClassRemapper(
+            nextClassVisitor,
+            SimpleRemapper("jp/nuits/muse/rtc/Pcm16To24", "jp/nuits/echomuse/audio/FastPcm16To24"),
+        )
+
+    override fun isInstrumentable(classData: ClassData): Boolean =
+        classData.className == "jp.nuits.muse.audio.AndroidMic24kCapture" ||
+            classData.className.startsWith("jp.nuits.muse.audio.AndroidMic24kCapture$")
+}
+
+androidComponents {
+    onVariants { variant ->
+        if (providers.gradleProperty("fastResamplerSdk").getOrElse("v0.5.1") == museGadgetSdkVersion) {
+            variant.instrumentation.transformClassesWith(
+                FastResamplerFactory::class.java,
+                InstrumentationScope.ALL,
+            ) {}
+            variant.instrumentation.setAsmFramesComputationMode(
+                com.android.build.api.instrumentation.FramesComputationMode.COPY_FRAMES,
+            )
+        } else {
+            logger.warn("FastPcm16To24 is not applied to ${variant.name}: muse-gadget-android is $museGadgetSdkVersion")
+        }
     }
 }
 
