@@ -95,4 +95,45 @@ class TmFriendsPageTest {
         }
         assertTrue(has("""bubbleLines\(new Date\(\)\.getHours\(\)\)""") && has("""bubble\.textContent\s*=\s*lines\["""))
     }
+
+    private val characters = html.substringAfter("const CHARACTERS = {").substringBefore("\n};")
+    private fun person(name: String) = characters.substringAfter("  $name: {").substringBefore("\n  },")
+    private fun boxOf(name: String, mode: String): List<Double> {
+        val block = person(name).substringAfter("$mode: {")
+        return Regex("""box: \[([^\]]+)]""").find(block)!!.groupValues[1].split(',').map { it.trim().toDouble() }
+    }
+
+    @Test fun characterBoxesStayInsidePictureAndDoNotOverlap() {
+        for (mode in listOf("day", "night")) {
+            val boxes = listOf("guitar", "vocal", "keys").map { it to boxOf(it, mode) }
+            for ((name, b) in boxes) {
+                assertEquals(name, 4, b.size)
+                assertTrue("$mode $name", b[0] >= 0 && b[2] <= 100 && b[1] >= 0 && b[3] <= 100)
+                assertTrue("$mode $name", b[0] < b[2] && b[1] < b[3])
+            }
+            for (i in boxes.indices) for (j in i + 1 until boxes.size) {
+                val a = boxes[i].second
+                val c = boxes[j].second
+                val overlap = a[0] < c[2] && c[0] < a[2] && a[1] < c[3] && c[1] < a[3]
+                assertFalse("$mode ${boxes[i].first}/${boxes[j].first}", overlap)
+            }
+        }
+    }
+
+    @Test fun eachCharacterHasThreeShortLines() {
+        for (name in listOf("guitar", "vocal", "keys")) {
+            val lines = Regex("""'([^']+)'""").findAll(person(name).substringAfter("lines: [").substringBefore("]"))
+                .map { it.groupValues[1] }.toList()
+            assertEquals(name, 3, lines.size)
+            lines.forEach { assertTrue("$name $it", it.codePointCount(0, it.length) <= 12) }
+        }
+    }
+
+    @Test fun cardTapsKeepEncoreAndOnlyEncoreMovesKohaku() {
+        assertTrue(has("""closest\('\.card, #kohaku'\)"""))
+        assertTrue(has("""document\.body\.addEventListener\('click', onTap\)"""))
+        assertEquals(1, Regex("""kohaku\.animate\(""").findAll(html).count())
+        assertTrue(html.substringAfter("function encore() {").substringBefore("\n}").contains("kohaku.animate("))
+        assertFalse(html.substringAfter("function react(name) {").substringBefore("\n}").contains("kohaku"))
+    }
 }
